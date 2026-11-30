@@ -3,16 +3,88 @@
  * checks run with either crypto backend (secp256k1 or noscrypt).
  *
  * Public keys come from the official BIP-340 vectors (vectors/bip340, pinned by
- * commit, BSD-2-Clause; see vectors/bip340/NOTICE.md).
+ * commit, BSD-2-Clause; see vectors/bip340/NOTICE.md). The known event was
+ * made by nostr-tools, an independent implementation (vectors/nostr-event).
  */
 #include "unity.h"
 #include <stdio.h>
 #include <string.h>
 #include "../include/nostr.h"
 #include "vectors/bip340/bip340_vectors.h"
+#include "vectors/nostr-event/known_event.h"
 
 void setUp(void) {}
 void tearDown(void) {}
+
+static void hex_to_bytes_or_fail(const char *hex, uint8_t *out, size_t out_len)
+{
+    TEST_ASSERT_EQUAL_size_t(out_len * 2, strlen(hex));
+    for (size_t i = 0; i < out_len; i++) {
+        unsigned int byte;
+        TEST_ASSERT_EQUAL_INT(1, sscanf(hex + 2 * i, "%2x", &byte));
+        out[i] = (uint8_t)byte;
+    }
+}
+
+#ifdef HAVE_CJSON
+static nostr_event *parsed_known_event(void)
+{
+    nostr_event *event = NULL;
+    TEST_ASSERT_EQUAL(NOSTR_OK, nostr_event_from_json(KNOWN_EVENT_JSON, &event));
+    TEST_ASSERT_NOT_NULL(event);
+    return event;
+}
+#endif
+
+/* libnostr-c must read nostr-tools' event exactly and compute the same id from
+ * its own serialization (line break, quote, backslash, tab, é, an emoji and a
+ * control character in the content; a quote and é in a tag). */
+static void test_nostr_tools_event_has_the_same_id(void)
+{
+#ifdef HAVE_CJSON
+    nostr_event *event = parsed_known_event();
+    uint8_t expected_id[32], expected_pubkey[32], expected_sig[64];
+    hex_to_bytes_or_fail(KNOWN_EVENT_ID, expected_id, 32);
+    hex_to_bytes_or_fail(KNOWN_EVENT_PUBKEY, expected_pubkey, 32);
+    hex_to_bytes_or_fail(KNOWN_EVENT_SIG, expected_sig, 64);
+    TEST_ASSERT_EQUAL_STRING(KNOWN_EVENT_CONTENT, event->content);
+    TEST_ASSERT_EQUAL_size_t(3, event->tags_count);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected_pubkey, event->pubkey.data, 32);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected_sig, event->sig, 64);
+
+    memset(event->id, 0, sizeof(event->id));
+    TEST_ASSERT_EQUAL(NOSTR_OK, nostr_event_compute_id(event));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected_id, event->id, 32);
+    nostr_event_destroy(event);
+#else
+    TEST_IGNORE_MESSAGE("nostr_event_from_json needs cJSON");
+#endif
+}
+
+static void test_nostr_tools_event_verifies(void)
+{
+#ifdef HAVE_CJSON
+    nostr_event *event = parsed_known_event();
+    TEST_ASSERT_EQUAL(NOSTR_OK, nostr_event_verify(event));
+    nostr_event_destroy(event);
+#else
+    TEST_IGNORE_MESSAGE("nostr_event_from_json needs cJSON");
+#endif
+}
+
+static void test_nostr_tools_event_with_one_changed_character_is_rejected(void)
+{
+#ifdef HAVE_CJSON
+    nostr_event *event = parsed_known_event();
+    char *e_acute = strstr(event->content, "\303\251");
+    TEST_ASSERT_NOT_NULL(e_acute);
+    e_acute[1] = (char)0xa8; /* é -> è */
+    TEST_ASSERT_EQUAL(NOSTR_ERR_INVALID_EVENT, nostr_event_verify(event));
+    nostr_event_destroy(event);
+#else
+    TEST_IGNORE_MESSAGE("nostr_event_from_json needs cJSON");
+#endif
+}
 
 static nostr_event *signed_event(nostr_keypair *keypair)
 {
@@ -95,6 +167,9 @@ int main(void)
         return 1;
     }
     UNITY_BEGIN();
+    RUN_TEST(test_nostr_tools_event_has_the_same_id);
+    RUN_TEST(test_nostr_tools_event_verifies);
+    RUN_TEST(test_nostr_tools_event_with_one_changed_character_is_rejected);
     RUN_TEST(test_bip340_secret_keys_give_the_official_public_keys);
     RUN_TEST(test_fresh_key_signs_and_verifies);
     RUN_TEST(test_changed_content_is_rejected);
