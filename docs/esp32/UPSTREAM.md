@@ -18,6 +18,7 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 | 8 | [cmake --install ships the header template, not the generated header](#8-cmake---install-ships-the-header-template-not-the-generated-header) | found |
 | 9 | [Event and zap tests fail in builds without cJSON](#9-event-and-zap-tests-fail-in-builds-without-cjson) | merged (with #4) |
 | 10 | [Tag arena growth uses the old pointer after realloc](#10-tag-arena-growth-uses-the-old-pointer-after-realloc) | found (not reported upstream yet) |
+| 11 | [secp256k1 context is never randomised](#11-secp256k1-context-is-never-randomised) | fix ready (not reported upstream yet) |
 
 ---
 
@@ -138,6 +139,17 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 - **Possible fix:** save the old address as an integer before calling `realloc` (`uintptr_t old_addr = (uintptr_t)event->tag_arena->memory;`) and compute the offset from that.
 - **Platform:** all; the warning only shows in GCC builds with optimisation (seen in the ESP-IDF build). Found during the 2026-11-25 sync (see [BASELINE.md](BASELINE.md), "Sync with upstream").
 - **Status:** found, not reported upstream yet.
+
+## 11. secp256k1 context is never randomised
+
+- **What is wrong:** on the secp256k1 backend, `nostr_init` creates the secp256k1 context but never calls `secp256k1_context_randomize`, which secp256k1 recommends as side-channel protection for signing and key generation. The noscrypt path gets the equivalent from the random bytes `nostr_init` passes to `NCInitContext`.
+- **Second effect:** without noscrypt, `nostr_init` draws no random bytes at all, so the RNG is first seeded by the first key generation or signature, in whatever task makes it. The README's advice to call `nostr_init` early from a task with enough stack relies on `nostr_init` doing the seeding. Measured on board A (ESP32-S3, this fork's noscrypt-free build, -O2): the first random draw after `nostr_init` used 2208 bytes of stack without the fix and 1072 bytes with it.
+- **File and line** (upstream `21d3073`): `src/key.c:240`, in `nostr_init` (starts at `:211`).
+- **How to reproduce:** macOS, OpenSSL, `-DNOSTR_FEATURE_CRYPTO_NOSCRYPT=OFF`: the new `tests/test_init_entropy.c` replaces OpenSSL's random source to count and fail draws. On unchanged upstream code: `3 Tests 3 Failures` (no draw in `nostr_init`; `nostr_init` succeeds with a broken random source).
+- **Fix:** `nostr_init` draws 32 random bytes, calls `secp256k1_context_randomize`, and wipes the bytes with `secure_wipe`. If the draw or the randomisation fails, it destroys the context (and the noscrypt context, if any), releases its lock and returns `NOSTR_ERR_MEMORY`, as for a failed noscrypt draw. About 20 lines in `src/key.c`; the RNG keeps its own lock, so no deadlock (see the comment above `ctx_init_lock`).
+- **Proof (2026-11-30):** on the fix branch, `test_init_entropy` `3 Tests 0 Failures`; OpenSSL 16/16 programs, 371 checks; mbedTLS 15/15, 368 checks. On `m3-noscrypt-free` (cherry-picked): OpenSSL 18/18, 384 checks; mbedTLS 17/17, 381 checks; board A 26 tests, `SMOKE-PASS`, with the stack numbers above (the without-fix number came from a throwaway local build with the fix reverted, never pushed).
+- **Platform:** every build with the secp256k1 backend and no noscrypt (macOS, Linux, and this fork's ESP32 build).
+- **Status:** fix ready. Commit `9e0c284` on local branch `fix-secp256k1-context-randomize` (from `upstream/main` `21d3073`, not pushed, no PR); cherry-picked onto `m3-noscrypt-free` as `2e46475`. Not reported upstream yet.
 
 ---
 
