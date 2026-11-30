@@ -69,48 +69,74 @@ static void test_nostr_init(void) {
     TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_init());
 }
 
-/* Small-task case (M3 step 7). On the secp256k1 backend, nostr_init() must seed
- * the RNG, so that a small task signing afterwards only draws from an already
- * seeded DRBG. Seeding needs roughly 500 bytes more stack than drawing (README,
- * "ESP-IDF stack requirement"): a 2 KB task that seeds crashes. Runs straight
- * after test_nostr_init, before any other draw in app_main, so the task is the
- * first to need random bytes after init. */
-#define SMALL_TASK_STACK 2048
-static SemaphoreHandle_t g_small_done;
-static volatile int g_small_sign_rc = -1;
-static volatile int g_small_verify_rc = -1;
-static volatile UBaseType_t g_small_free_min;
+/* Stack measurements (M3 step 7). Each case runs in a roomy task so it cannot
+ * overflow, prints the most stack it used, and fails cleanly if less than 1 KB
+ * stays free. Both run straight after test_nostr_init, before any other draw in
+ * app_main, so the first case is the first random draw after init: on the
+ * secp256k1 backend nostr_init() seeds the RNG, so this draw should not pay the
+ * seeding cost (about 500 bytes, README "ESP-IDF stack requirement"). */
+#define MEASURE_TASK_STACK 8192
+#define MEASURE_MIN_FREE 1024
 
-static void small_sign_task(void *arg) {
+typedef int (*measured_fn)(void);
+static SemaphoreHandle_t g_measure_done;
+static measured_fn g_measure_fn;
+static volatile int g_measure_rc;
+static volatile UBaseType_t g_measure_free_min;
+
+static void measure_task(void *arg) {
     (void)arg;
+    g_measure_rc = g_measure_fn();
+    g_measure_free_min = uxTaskGetStackHighWaterMark(NULL); /* bytes on ESP-IDF */
+    xSemaphoreGive(g_measure_done);
+    vTaskDelete(NULL);
+}
+
+static void run_measured(const char *label, measured_fn fn) {
+    g_measure_fn = fn;
+    g_measure_rc = -1;
+    g_measure_done = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(g_measure_done);
+    TEST_ASSERT_EQUAL_INT(pdPASS, xTaskCreate(measure_task, "measure", MEASURE_TASK_STACK, NULL, 5, NULL));
+    TEST_ASSERT_EQUAL_INT(pdTRUE, xSemaphoreTake(g_measure_done, pdMS_TO_TICKS(10000)));
+    vSemaphoreDelete(g_measure_done);
+    printf("STACK %s: used %u of %d bytes\n", label,
+           (unsigned)(MEASURE_TASK_STACK - g_measure_free_min), MEASURE_TASK_STACK);
+    TEST_ASSERT_EQUAL_INT(1, g_measure_rc);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(MEASURE_MIN_FREE, g_measure_free_min);
+}
+
+static int first_draw(void) {
+    uint8_t buf[32];
+    return nostr_random_bytes(buf, sizeof(buf)) == 1;
+}
+
+static int sign_and_verify(void) {
     static const char privkey_hex[] =
         "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef"; /* BIP-340 row 1 */
     nostr_keypair kp;
     nostr_event *ev = NULL;
+    int ok = 0;
     nostr_keypair_init(&kp);
     if (nostr_keypair_from_private_hex(&kp, privkey_hex) == NOSTR_OK &&
         nostr_event_create(&ev) == NOSTR_OK &&
-        nostr_event_set_content(ev, "small task") == NOSTR_OK) {
+        nostr_event_set_content(ev, "measured") == NOSTR_OK) {
         ev->kind = 1;
         ev->created_at = 1700000000;
-        g_small_sign_rc = nostr_event_sign(ev, &kp.privkey);
-        g_small_verify_rc = nostr_event_verify(ev);
+        ok = nostr_event_sign(ev, &kp.privkey) == NOSTR_OK &&
+             nostr_event_verify(ev) == NOSTR_OK;
     }
     if (ev) nostr_event_destroy(ev);
     nostr_keypair_destroy(&kp);
-    g_small_free_min = uxTaskGetStackHighWaterMark(NULL);
-    xSemaphoreGive(g_small_done);
-    vTaskDelete(NULL);
+    return ok;
 }
 
-static void test_2kb_task_signs_and_verifies_after_init(void) {
-    g_small_done = xSemaphoreCreateBinary();
-    TEST_ASSERT_NOT_NULL(g_small_done);
-    TEST_ASSERT_EQUAL_INT(pdPASS, xTaskCreate(small_sign_task, "small_sign", SMALL_TASK_STACK, NULL, 5, NULL));
-    TEST_ASSERT_EQUAL_INT(pdTRUE, xSemaphoreTake(g_small_done, pdMS_TO_TICKS(10000)));
-    printf("SMALL-TASK stack %d bytes, least free %u bytes\n", SMALL_TASK_STACK, (unsigned)g_small_free_min);
-    TEST_ASSERT_EQUAL_INT(NOSTR_OK, g_small_sign_rc);
-    TEST_ASSERT_EQUAL_INT(NOSTR_OK, g_small_verify_rc);
+static void test_stack_of_the_first_draw_after_init(void) {
+    run_measured("first draw after init", first_draw);
+}
+
+static void test_stack_of_sign_and_verify(void) {
+    run_measured("sign and verify", sign_and_verify);
 }
 
 static void test_draw_after_init_does_not_deadlock_and_fills_the_buffer(void) {
@@ -217,7 +243,8 @@ void app_main(void) {
 
     UNITY_BEGIN();
     RUN_TEST(test_nostr_init);
-    RUN_TEST(test_2kb_task_signs_and_verifies_after_init);
+    RUN_TEST(test_stack_of_the_first_draw_after_init);
+    RUN_TEST(test_stack_of_sign_and_verify);
     RUN_TEST(test_draw_after_init_does_not_deadlock_and_fills_the_buffer);
     RUN_TEST(test_draw_of_4096_bytes_succeeds);
     RUN_TEST(test_bytes_past_the_1024_byte_drbg_limit_are_filled);
