@@ -42,6 +42,8 @@ The following table lists supported platforms and cryptographic backends:
 
 ### ESP-IDF stack requirement
 
+> **This fork:** measured stack needs at `-O2`, the noscrypt-free backend and how to give tasks enough stack (8 KB; verifying needs about 6 KB) are in [docs/esp32/ESP-IDF.md](docs/esp32/ESP-IDF.md).
+
 On ESP targets the RNG goes through a cached mbedTLS CTR-DRBG rather than
 `esp_fill_random()`, so that a failed draw can be reported instead of silently
 returning zeros. That costs stack in the task that happens to seed it.
