@@ -115,6 +115,8 @@ static void test_invalid_rows_are_rejected(void)
 /* Also called by the ESP-IDF smoke app, inside its own UNITY_BEGIN/UNITY_END. */
 void run_bip340_tests(void)
 {
+    /* Report this file in failure messages, not the runner that called us. */
+    UnitySetTestFile(__FILE__);
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     if (!ctx) {
         TEST_FAIL_MESSAGE("secp256k1_context_create failed");

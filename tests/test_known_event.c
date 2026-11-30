@@ -166,6 +166,8 @@ static void test_backend_label_matches_the_build(void)
  * after nostr_init(). */
 void run_known_event_tests(void)
 {
+    /* Report this file in failure messages, not the runner that called us. */
+    UnitySetTestFile(__FILE__);
     RUN_TEST(test_nostr_tools_event_has_the_same_id);
     RUN_TEST(test_nostr_tools_event_verifies);
     RUN_TEST(test_nostr_tools_event_with_one_changed_character_is_rejected);
