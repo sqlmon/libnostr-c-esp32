@@ -246,6 +246,25 @@ nostr_error_t nostr_init(void)
         unlock_ctx_init();
         return NOSTR_ERR_MEMORY;
     }
+
+    /* Randomise the context, as secp256k1 recommends, to protect signing and
+     * key generation against side-channel attacks. The noscrypt path gets the
+     * same from the entropy passed to NCInitContext above. This also seeds the
+     * RNG here, in the caller's task, rather than at the first signature. */
+    uint8_t seed[32];
+    int randomised = nostr_random_bytes(seed, sizeof(seed)) == 1 &&
+                     secp256k1_context_randomize(secp256k1_ctx, seed) == 1;
+    secure_wipe(seed, sizeof(seed));
+    if (!randomised) {
+        secp256k1_context_destroy(secp256k1_ctx);
+        secp256k1_ctx = NULL;
+#ifdef HAVE_NOSCRYPT
+        NCDestroyContext(nc_ctx);
+        nc_ctx = NULL;
+#endif
+        unlock_ctx_init();
+        return NOSTR_ERR_MEMORY;
+    }
 #endif
 
 #if !defined(HAVE_NOSCRYPT) && !defined(HAVE_SECP256K1)

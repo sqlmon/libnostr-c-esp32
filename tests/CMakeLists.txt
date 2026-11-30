@@ -226,6 +226,15 @@ if(HAVE_SECP256K1)
     add_test(NAME bip340_tests COMMAND test_bip340)
 endif()
 
+# nostr_init() must randomise the secp256k1 context and fail cleanly when the
+# random draw fails. The test swaps OpenSSL's random source, so it needs the
+# OpenSSL path with secp256k1 as the signing backend.
+if(HAVE_SECP256K1 AND NOT HAVE_NOSCRYPT AND NOT NOSTR_CRYPTO_MBEDTLS)
+    add_executable(test_init_entropy test_init_entropy.c)
+    target_link_libraries(test_init_entropy nostr_static nostr_unity OpenSSL::Crypto)
+    add_test(NAME init_entropy_tests COMMAND test_init_entropy)
+endif()
+
 # nostr_random_bytes() produces every private key, BIP-39 mnemonic, BIP-340
 # aux_rand and NIP-44 nonce, and had no direct test on any platform. Threads are
 # required for the concurrency case, which is the regression test for an
