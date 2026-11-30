@@ -217,7 +217,12 @@ endif()
 if(HAVE_SECP256K1)
     add_executable(test_bip340 test_bip340.c)
     target_include_directories(test_bip340 PRIVATE ${SECP256K1_INCLUDE_DIRS})
-    target_link_libraries(test_bip340 nostr_static nostr_unity ${SECP256K1_LIBRARIES})
+    target_link_libraries(test_bip340 nostr_static nostr_unity)
+    # nostr_static already links secp256k1; name it again only when it is an
+    # imported target (vcpkg), which also carries its include directory.
+    if(TARGET "${SECP256K1_LIBRARIES}")
+        target_link_libraries(test_bip340 "${SECP256K1_LIBRARIES}")
+    endif()
     add_test(NAME bip340_tests COMMAND test_bip340)
 endif()
 
