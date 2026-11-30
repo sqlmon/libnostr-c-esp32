@@ -6,6 +6,10 @@ Direction: app developers first. In this fork the ESP32 build is noscrypt-free b
 
 Started from `esp32-noscrypt-free` at `e4d75ca` (identical to upstream `21d3073` apart from fork-only files). Work happens on `m3-noscrypt-free`, in small commits, each with its test.
 
+## Status (2026-11-30)
+
+Steps 1–11 done locally on `m3-noscrypt-free`, not pushed. Still open: `nostr_init`'s own stack figure (measurement committed in `efffe2e`, needs a board run), the first GitHub CI run of the new `build-esp-idf` matrix, and step 12 (push, in-fork PR, CodeRabbit review). Results: [BASELINE.md](BASELINE.md) ("M3 noscrypt-free ESP32 build"); guide for app developers: [ESP-IDF.md](ESP-IDF.md); upstream findings #11 and #12 and the deliberate differences: [UPSTREAM.md](UPSTREAM.md).
+
 ## Findings in the current code
 
 1. **ESP32 build recipe** (`CMakeLists.txt:3–60`, the `if(ESP_PLATFORM)` block): as in `CLAUDE.md`, `REQUIRES mbedtls noscrypt espressif__cjson` and `HAVE_NOSCRYPT 1`, no switch. It never requires secp256k1 itself: secp256k1-frost only arrives because noscrypt's own recipe requires it. It also sets none of `HAVE_SECP256K1`, `NOSTR_FEATURE_CRYPTO_SECP256K1` or `HAVE_SCHNORRSIG_SIGN32`.
