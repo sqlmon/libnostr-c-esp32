@@ -206,6 +206,21 @@ if(NOSTR_FEATURE_RELAY_PROTOCOL)
     add_test(NAME nip50_tests COMMAND test_nip50)
 endif()
 
+# Keys, signing and verifying through the public functions, with either backend.
+if(HAVE_CRYPTO_BACKEND)
+    add_executable(test_known_event test_known_event.c)
+    target_link_libraries(test_known_event nostr_static nostr_unity)
+    add_test(NAME known_event_tests COMMAND test_known_event)
+endif()
+
+# The official BIP-340 vectors, run against the secp256k1 library this build links.
+if(HAVE_SECP256K1)
+    add_executable(test_bip340 test_bip340.c)
+    target_include_directories(test_bip340 PRIVATE ${SECP256K1_INCLUDE_DIRS})
+    target_link_libraries(test_bip340 nostr_static nostr_unity ${SECP256K1_LIBRARIES})
+    add_test(NAME bip340_tests COMMAND test_bip340)
+endif()
+
 # nostr_random_bytes() produces every private key, BIP-39 mnemonic, BIP-340
 # aux_rand and NIP-44 nonce, and had no direct test on any platform. Threads are
 # required for the concurrency case, which is the regression test for an
