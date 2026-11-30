@@ -64,17 +64,6 @@ static void draw_task(void *arg) {
     vTaskDelete(NULL);
 }
 
-/* Deadlock case: nostr_init() seeds through the same path the RNG uses. A
- * regression here hangs rather than fails, which is why CI bounds the run. */
-static void test_nostr_init(void) {
-    size_t before = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
-    nostr_error_t rc = nostr_init();
-    size_t after = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
-    printf("HEAP nostr_init: free before %u, after %u, used %d bytes\n",
-           (unsigned)before, (unsigned)after, (int)before - (int)after);
-    TEST_ASSERT_EQUAL_INT(NOSTR_OK, rc);
-}
-
 /* Stack measurements (M3 step 7). Each case runs in a roomy task so it cannot
  * overflow, prints the most stack it used, and fails cleanly if less than 1 KB
  * stays free. Both run straight after test_nostr_init, before any other draw in
@@ -114,6 +103,24 @@ static void run_measured_in(const char *label, measured_fn fn, uint32_t stack) {
 
 static void run_measured(const char *label, measured_fn fn) {
     run_measured_in(label, fn, MEASURE_TASK_STACK);
+}
+
+/* Deadlock case: nostr_init() seeds through the same path the RNG uses. A
+ * regression here hangs rather than fails, which is why CI bounds the run.
+ * It runs in a measured task, so its own stack is reported too (on the
+ * secp256k1 backend it seeds the RNG and randomises the secp256k1 context). */
+static int init_once(void) {
+    return nostr_init() == NOSTR_OK;
+}
+
+static void test_nostr_init(void) {
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    run_measured("nostr_init", init_once);
+    /* The measuring task deleted itself; its stack is freed by the idle task. */
+    vTaskDelay(pdMS_TO_TICKS(10));
+    size_t after = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    printf("HEAP nostr_init: free before %u, after %u, used %d bytes\n",
+           (unsigned)before, (unsigned)after, (int)before - (int)after);
 }
 
 static int first_draw(void) {
