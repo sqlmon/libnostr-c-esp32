@@ -14,3 +14,7 @@ dependencies:
     version: ">=5.0"
   espressif/cjson:
     version: "*"
+  # Pinned by commit, as upstream CI pins it. MIT.
+  secp256k1-frost:
+    git: https://github.com/privkeyio/secp256k1-frost.git
+    version: 746dbbea5c34dde963c9bd55bc7474b2d50fa597

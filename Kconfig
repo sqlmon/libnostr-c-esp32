@@ -1,0 +1,25 @@
+menu "libnostr-c"
+
+    choice NOSTR_CRYPTO_BACKEND
+        prompt "Crypto backend"
+        default NOSTR_CRYPTO_SECP256K1
+        help
+            Library used for keys, signing and verifying on ESP-IDF.
+
+        config NOSTR_CRYPTO_SECP256K1
+            bool "secp256k1 (MIT)"
+            help
+                secp256k1-frost, fetched by the component manager as declared in
+                idf_component.yml. No noscrypt code is built into the firmware.
+
+        config NOSTR_CRYPTO_NOSCRYPT
+            bool "noscrypt (LGPL, opt-in)"
+            help
+                noscrypt must already be part of the project: add its folder to
+                EXTRA_COMPONENT_DIRS (and to COMPONENTS if the project limits its
+                components). Configuration stops with a message if it is missing.
+                noscrypt is licensed under the LGPL; check what that means for
+                your firmware before choosing it.
+    endchoice
+
+endmenu
