@@ -19,6 +19,7 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 | 9 | [Event and zap tests fail in builds without cJSON](#9-event-and-zap-tests-fail-in-builds-without-cjson) | merged (with #4) |
 | 10 | [Tag arena growth uses the old pointer after realloc](#10-tag-arena-growth-uses-the-old-pointer-after-realloc) | found (not reported upstream yet) |
 | 11 | [secp256k1 context is never randomised](#11-secp256k1-context-is-never-randomised) | fix ready (not reported upstream yet) |
+| 12 | [README's 4 KB stack advice is too small for signing and verifying](#12-readmes-4-kb-stack-advice-is-too-small-for-signing-and-verifying) | found (not reported upstream yet) |
 
 ---
 
@@ -151,7 +152,27 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 - **Platform:** every build with the secp256k1 backend and no noscrypt (macOS, Linux, and this fork's ESP32 build).
 - **Status:** fix ready. Commit `9e0c284` on local branch `fix-secp256k1-context-randomize` (from `upstream/main` `21d3073`, not pushed, no PR); cherry-picked onto `m3-noscrypt-free` as `2e46475`. Not reported upstream yet.
 
+## 12. README's 4 KB stack advice is too small for signing and verifying
+
+- **What is wrong:** the README's "ESP-IDF stack requirement" section says to call `nostr_random_bytes()`, key generation "or any signing entry point from a task with at least 4 KB of stack". It measured only the random generator's seeding. Signing and verifying need more: with upstream's own backend (noscrypt), at `-O2` (upstream's smoke app setting since #84), signing used 6,108 bytes and verifying 6,124 bytes of stack. A 4 KB task that signs or verifies overflows, and the crash then appears in unrelated code.
+- **File and line** (upstream `21d3073`): `README.md`, section "ESP-IDF stack requirement" (the bold advice and the table below it).
+- **How to reproduce:** board A (ESP32-S3), ESP-IDF 5.5.6, `-O2`, this fork's smoke app built with the noscrypt opt-in (`-DNOSTR_SMOKE_NOSCRYPT=ON`, `ade425b`): its measurement tests run each call in an 8 KB task and print the most stack used: `STACK signing only: used 6108 of 8192 bytes`, `STACK verifying only: used 6124 of 8192 bytes`, `STACK key generation: used 2932 of 8192 bytes`. With the secp256k1 backend: signing 3,064, verifying 6,056, key generation 2,640–2,832 bytes. The figure is not an artefact: sign plus verify used the same in a 12 KB task as in an 8 KB task.
+- **Also:** ESP-IDF's default main task stack (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`) is 3584 bytes, so verifying from `app_main` with default settings overflows.
+- **Proposed fix:** advise at least 8 KB for any task that signs or verifies, give the measured figures, and mention `CONFIG_ESP_MAIN_TASK_STACK_SIZE` and the misleading crash symptom. This fork's wording is in [ESP-IDF.md](ESP-IDF.md).
+- **Platform:** ESP-IDF (measured on ESP32-S3); the figures may differ on other chips and optimisation levels.
+- **Status:** found, not reported upstream yet.
+
 ---
+
+## Deliberate differences from upstream
+
+Made on purpose in this fork (M3); not bugs. Could be offered upstream later through issue [#75](https://github.com/privkeyio/libnostr-c/issues/75).
+
+- **ESP-IDF crypto backend:** a `Kconfig` choice (*libnostr-c → Crypto backend*) with secp256k1 as the default and noscrypt as an opt-in; upstream's ESP-IDF build always uses noscrypt. There is no `AUTO` on ESP-IDF, unlike #79's host switch: `AUTO` would silently add LGPL code whenever noscrypt happens to be in a project. With the opt-in, noscrypt must already be in the project, because ESP-IDF fixes the component list before menuconfig settings are loaded.
+- **`idf_component.yml`:** declares `secp256k1-frost` as a git dependency pinned to `746dbbea`, the commit upstream CI pins.
+- **Smoke app:** lists only the library by default (no noscrypt or secp256k1-frost sibling folders); `-DNOSTR_SMOKE_NOSCRYPT=ON` adds the noscrypt folder and `sdkconfig.noscrypt`. It also runs the BIP-340 vector and known-event tests and the stack measurements.
+- **CI:** `build-esp-idf` is a matrix (secp256k1 on ESP-IDF v5.4.1 and v5.5.6, noscrypt opt-in on v5.4.1) with licence checks (`scripts/esp32/`); pull requests to `esp32-noscrypt-free` trigger the workflows.
+- **README:** one line pointing to [ESP-IDF.md](ESP-IDF.md); upstream's text is otherwise unchanged.
 
 ## Later upstream changes that affect this fork
 
