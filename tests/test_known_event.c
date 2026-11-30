@@ -13,8 +13,10 @@
 #include "vectors/bip340/bip340_vectors.h"
 #include "vectors/nostr-event/known_event.h"
 
+#ifndef TEST_RUNNER_INCLUDED
 void setUp(void) {}
 void tearDown(void) {}
+#endif
 
 static void hex_to_bytes_or_fail(const char *hex, uint8_t *out, size_t out_len)
 {
@@ -160,13 +162,10 @@ static void test_backend_label_matches_the_build(void)
 #endif
 }
 
-int main(void)
+/* Also called by the ESP-IDF smoke app, inside its own UNITY_BEGIN/UNITY_END,
+ * after nostr_init(). */
+void run_known_event_tests(void)
 {
-    if (nostr_init() != NOSTR_OK) {
-        printf("nostr_init failed\n");
-        return 1;
-    }
-    UNITY_BEGIN();
     RUN_TEST(test_nostr_tools_event_has_the_same_id);
     RUN_TEST(test_nostr_tools_event_verifies);
     RUN_TEST(test_nostr_tools_event_with_one_changed_character_is_rejected);
@@ -175,7 +174,19 @@ int main(void)
     RUN_TEST(test_changed_content_is_rejected);
     RUN_TEST(test_flipped_signature_bit_is_rejected);
     RUN_TEST(test_backend_label_matches_the_build);
+}
+
+#ifndef TEST_RUNNER_INCLUDED
+int main(void)
+{
+    if (nostr_init() != NOSTR_OK) {
+        printf("nostr_init failed\n");
+        return 1;
+    }
+    UNITY_BEGIN();
+    run_known_event_tests();
     int failures = UNITY_END();
     nostr_cleanup();
     return failures;
 }
+#endif

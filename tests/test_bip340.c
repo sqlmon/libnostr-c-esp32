@@ -17,8 +17,10 @@
 
 static secp256k1_context *ctx;
 
+#ifndef TEST_RUNNER_INCLUDED
 void setUp(void) {}
 void tearDown(void) {}
+#endif
 
 static const char *row_label(const bip340_vector *v)
 {
@@ -110,20 +112,28 @@ static void test_invalid_rows_are_rejected(void)
     TEST_ASSERT_EQUAL_INT(10, invalid_rows);
 }
 
-int main(void)
+/* Also called by the ESP-IDF smoke app, inside its own UNITY_BEGIN/UNITY_END. */
+void run_bip340_tests(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     if (!ctx) {
-        printf("secp256k1_context_create failed\n");
-        return 1;
+        TEST_FAIL_MESSAGE("secp256k1_context_create failed");
+        return;
     }
-    UNITY_BEGIN();
     RUN_TEST(test_vector_file_has_all_19_rows);
     RUN_TEST(test_sign32_rows_give_the_official_signatures);
     RUN_TEST(test_variable_length_rows_give_the_official_signatures);
     RUN_TEST(test_valid_rows_verify);
     RUN_TEST(test_invalid_rows_are_rejected);
-    int failures = UNITY_END();
     secp256k1_context_destroy(ctx);
-    return failures;
+    ctx = NULL;
 }
+
+#ifndef TEST_RUNNER_INCLUDED
+int main(void)
+{
+    UNITY_BEGIN();
+    run_bip340_tests();
+    return UNITY_END();
+}
+#endif

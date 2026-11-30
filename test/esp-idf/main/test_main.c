@@ -155,6 +155,11 @@ static void test_no_two_concurrent_draws_returned_identical_bytes(void) {
     TEST_ASSERT_EQUAL_INT(0, dup);
 }
 
+/* M3: the same BIP-340 vector and known-event tests the Mac runs, compiled from
+ * tests/test_bip340.c and tests/test_known_event.c (see main/CMakeLists.txt). */
+void run_bip340_tests(void);
+void run_known_event_tests(void);
+
 /* The public API the RNG feeds. */
 static void test_nostr_keypair_generate(void) {
     nostr_keypair kp;
@@ -178,6 +183,8 @@ void app_main(void) {
     RUN_TEST(test_no_concurrent_draw_returned_all_zeros);
     RUN_TEST(test_no_two_concurrent_draws_returned_identical_bytes);
     RUN_TEST(test_nostr_keypair_generate);
+    run_bip340_tests();
+    run_known_event_tests();
     int failures = UNITY_END();
 
     if (failures == 0) {
