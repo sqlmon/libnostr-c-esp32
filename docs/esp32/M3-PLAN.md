@@ -71,6 +71,19 @@ Stand-ins: `nostrspike` for libnostr-c (with the menuconfig choice), `fakenoscry
 
 Our message (stand-in names): "The crypto backend is set to noscrypt (CONFIG_…) but no noscrypt component is in this project. Add the noscrypt folder to EXTRA_COMPONENT_DIRS (and to COMPONENTS if the project limits its components), or choose secp256k1 in menuconfig."
 
+## Step 7 results (2026-11-30)
+
+- **Fix:** `nostr_init` randomises the secp256k1 context (`UPSTREAM.md` #11); fix branch `9e0c284`, cherry-picked as `2e46475`. Mac test before the fix `3 Tests 3 Failures`, after `3 Tests 0 Failures`.
+- **The 2 KB signing test was wrong** (`98f84cc`, replaced by `3751107`). It crashed board A both without and with the fix, because secp256k1's key maths alone needs more than 2 KB of stack at -O2, independent of the RNG seeding. The overflow damaged the heap (a task's stack is a heap block), so the board crashed later in unrelated code: first in the idle task's watchdog code (`LoadProhibited`), then in an assert inside `malloc`. The crash location therefore misled, and the "before" crash did not show that seeding was the cause.
+- **Instead, two measurements** in 8 KB tasks that cannot overflow, each failing cleanly if less than 1 KB stays free. Board A, -O2, secp256k1 backend:
+
+| Build | First random draw after `nostr_init` | Sign and verify an event |
+|---|---|---|
+| With the fix (`3751107`, `v0.3.0-56-g3751107`) | 1072 bytes | 6144 bytes |
+| Without the fix (throwaway `dc7ea90`, `v0.3.0-57-gdc7ea90`, never pushed) | 2208 bytes | 6144 bytes |
+
+  The fix moves about 1.1 KB of stack (the DRBG seeding) out of the first draw and into `nostr_init`. Signing and verifying used 6144 bytes in both builds, well above the README's 4 KB advice; step 9 checks whether that round figure is real (for example with other task sizes) and what it means for the advice.
+
 ## Deliberate differences from upstream (to record in `UPSTREAM.md`)
 
 - ESP32 default backend is secp256k1, and there is no `AUTO`: on ESP32, `AUTO` would silently add LGPL code whenever noscrypt happens to be in a project.
