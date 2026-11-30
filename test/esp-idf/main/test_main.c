@@ -28,6 +28,7 @@
 #include <stdint.h>
 #include "nostr.h"
 #include "unity.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -66,7 +67,12 @@ static void draw_task(void *arg) {
 /* Deadlock case: nostr_init() seeds through the same path the RNG uses. A
  * regression here hangs rather than fails, which is why CI bounds the run. */
 static void test_nostr_init(void) {
-    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_init());
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    nostr_error_t rc = nostr_init();
+    size_t after = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    printf("HEAP nostr_init: free before %u, after %u, used %d bytes\n",
+           (unsigned)before, (unsigned)after, (int)before - (int)after);
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, rc);
 }
 
 /* Stack measurements (M3 step 7). Each case runs in a roomy task so it cannot
@@ -92,18 +98,22 @@ static void measure_task(void *arg) {
     vTaskDelete(NULL);
 }
 
-static void run_measured(const char *label, measured_fn fn) {
+static void run_measured_in(const char *label, measured_fn fn, uint32_t stack) {
     g_measure_fn = fn;
     g_measure_rc = -1;
     g_measure_done = xSemaphoreCreateBinary();
     TEST_ASSERT_NOT_NULL(g_measure_done);
-    TEST_ASSERT_EQUAL_INT(pdPASS, xTaskCreate(measure_task, "measure", MEASURE_TASK_STACK, NULL, 5, NULL));
+    TEST_ASSERT_EQUAL_INT(pdPASS, xTaskCreate(measure_task, "measure", stack, NULL, 5, NULL));
     TEST_ASSERT_EQUAL_INT(pdTRUE, xSemaphoreTake(g_measure_done, pdMS_TO_TICKS(10000)));
     vSemaphoreDelete(g_measure_done);
-    printf("STACK %s: used %u of %d bytes\n", label,
-           (unsigned)(MEASURE_TASK_STACK - g_measure_free_min), MEASURE_TASK_STACK);
+    printf("STACK %s: used %u of %u bytes\n", label,
+           (unsigned)(stack - g_measure_free_min), (unsigned)stack);
     TEST_ASSERT_EQUAL_INT(1, g_measure_rc);
     TEST_ASSERT_GREATER_OR_EQUAL_UINT(MEASURE_MIN_FREE, g_measure_free_min);
+}
+
+static void run_measured(const char *label, measured_fn fn) {
+    run_measured_in(label, fn, MEASURE_TASK_STACK);
 }
 
 static int first_draw(void) {
@@ -131,12 +141,63 @@ static int sign_and_verify(void) {
     return ok;
 }
 
+/* Separate steps (M3 step 9): the key and event are prepared outside the
+ * measured task, so each task does one thing only. */
+static const char g_fixed_privkey_hex[] =
+    "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef"; /* BIP-340 row 1 */
+static nostr_keypair g_fixed_kp;
+static nostr_event *g_fixed_ev;
+
+static int key_generation(void) {
+    nostr_keypair kp;
+    nostr_keypair_init(&kp);
+    int ok = nostr_keypair_generate(&kp) == NOSTR_OK;
+    nostr_keypair_destroy(&kp);
+    return ok;
+}
+
+static int sign_only(void) {
+    return nostr_event_sign(g_fixed_ev, &g_fixed_kp.privkey) == NOSTR_OK;
+}
+
+static int verify_only(void) {
+    return nostr_event_verify(g_fixed_ev) == NOSTR_OK;
+}
+
 static void test_stack_of_the_first_draw_after_init(void) {
     run_measured("first draw after init", first_draw);
 }
 
+static void test_stack_of_key_generation(void) {
+    run_measured("key generation", key_generation);
+}
+
+static void test_stack_of_signing(void) {
+    nostr_keypair_init(&g_fixed_kp);
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_keypair_from_private_hex(&g_fixed_kp, g_fixed_privkey_hex));
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_event_create(&g_fixed_ev));
+    g_fixed_ev->kind = 1;
+    g_fixed_ev->created_at = 1700000000;
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_event_set_content(g_fixed_ev, "measured"));
+    run_measured("signing only", sign_only);
+}
+
+static void test_stack_of_verifying(void) {
+    TEST_ASSERT_NOT_NULL(g_fixed_ev);
+    run_measured("verifying only", verify_only);
+    nostr_event_destroy(g_fixed_ev);
+    g_fixed_ev = NULL;
+    nostr_keypair_destroy(&g_fixed_kp);
+}
+
 static void test_stack_of_sign_and_verify(void) {
     run_measured("sign and verify", sign_and_verify);
+}
+
+/* Same work in a bigger task: if the figure above were a measuring artefact
+ * (for example a fixed-size buffer), it would change with the task size. */
+static void test_stack_of_sign_and_verify_in_a_12kb_task(void) {
+    run_measured_in("sign and verify (12 KB task)", sign_and_verify, 12288);
 }
 
 static void test_draw_after_init_does_not_deadlock_and_fills_the_buffer(void) {
@@ -244,7 +305,11 @@ void app_main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_nostr_init);
     RUN_TEST(test_stack_of_the_first_draw_after_init);
+    RUN_TEST(test_stack_of_key_generation);
+    RUN_TEST(test_stack_of_signing);
+    RUN_TEST(test_stack_of_verifying);
     RUN_TEST(test_stack_of_sign_and_verify);
+    RUN_TEST(test_stack_of_sign_and_verify_in_a_12kb_task);
     RUN_TEST(test_draw_after_init_does_not_deadlock_and_fills_the_buffer);
     RUN_TEST(test_draw_of_4096_bytes_succeeds);
     RUN_TEST(test_bytes_past_the_1024_byte_drbg_limit_are_filled);
