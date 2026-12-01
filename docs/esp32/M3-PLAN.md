@@ -8,7 +8,7 @@ Started from `esp32-noscrypt-free` at `e4d75ca` (identical to upstream `21d3073`
 
 ## Status (2026-11-30)
 
-Steps 1–11 done locally on `m3-noscrypt-free`, not pushed. `nostr_init`'s own stack measured on board A: 2,812 bytes. Still open: the first GitHub CI run of the new `build-esp-idf` matrix, and step 12 (push, in-fork PR, CodeRabbit review). Results: [BASELINE.md](BASELINE.md) ("M3 noscrypt-free ESP32 build"); guide for app developers: [ESP-IDF.md](ESP-IDF.md); upstream findings #11 and #12 and the deliberate differences: [UPSTREAM.md](UPSTREAM.md).
+Steps 1–12 done: `m3-noscrypt-free` is pushed and open as this fork's PR #1 against `esp32-noscrypt-free`; CI is green on all 15 jobs (from `f4d50ac`), and CodeRabbit's findings are answered there. `nostr_init`'s own stack measured on board A: 2,812 bytes. Not merged yet; when it is, use a merge commit (the docs cite these commit hashes). Results: [BASELINE.md](BASELINE.md) ("M3 noscrypt-free ESP32 build"); guide for app developers: [ESP-IDF.md](ESP-IDF.md); upstream findings #11 and #12 and the deliberate differences: [UPSTREAM.md](UPSTREAM.md).
 
 ## Findings in the current code
 
@@ -29,7 +29,7 @@ Steps 1–11 done locally on `m3-noscrypt-free`, not pushed. `nostr_init`'s own 
 4. **Known Nostr event:** generated once with nostr-tools (Unlicense) from a fixed test key; the script and the nostr-tools version are recorded with it.
 5. **License list:** Espressif's `esp-idf-sbom` (Apache 2.0, developer tool, never in the firmware) for the list; our own small script for the noscrypt check.
 6. **Context randomisation:** `nostr_init` draws 32 random bytes and calls `secp256k1_context_randomize`. Made on its own branch from `upstream/main` (contribution policy), logged as `UPSTREAM.md` #11, cherry-picked into M3, offered upstream later.
-7. **CI:** inside the existing `build-esp-idf` job, a matrix of secp256k1 builds on ESP-IDF v5.4.1 and v5.5.6, plus one noscrypt opt-in build on v5.4.1.
+7. **CI:** inside the existing `build-esp-idf` job, a matrix of secp256k1 builds on ESP-IDF v5.4.1 and v5.5.6, plus one noscrypt opt-in build on v5.4.1. *Changed after PR #1's first CI run (`5caa6af`): the opt-in runs on v5.5.6, and v5.4.1 runs on the QEMU that v5.5.6 ships, pinned by checksum, because v5.4.1's own QEMU crashes in its SHA model.*
 8. **Start with step 1** (experiment, nothing committed).
 
 Additions:
@@ -53,7 +53,7 @@ Additions:
 | 7 | Randomise the secp256k1 context in `nostr_init` (decision 6). | `src/key.c` (about 8 lines), via its own upstream branch | Smoke app: a 2 KB task signing after `nostr_init` in `app_main` passes. Mac: init succeeds and signatures still verify. | Low to medium: the extra draw must fail cleanly. |
 | 8 | License proof. (a) `esp-idf-sbom` list of what reaches the firmware. (b) `scripts/esp32/check-no-noscrypt.sh` decides on what is **in the firmware**: it fails if the map file has `libnoscrypt.a(` members (code actually linked), if the firmware's symbol table has noscrypt's function names (for example `NCInitContext`, `NCSignDigest`, `NCVerifyDigest`, `NCGetSharedSecret`), or if the generated `nostr_features.h` defines `HAVE_NOSCRYPT`. It only **warns** if noscrypt was compiled but not linked (its component in the build list, or the map's `LOAD …libnoscrypt.a` line, which appears even when no code is used). | `scripts/esp32/` | Passes on the default build; passes with a warning when a noscrypt folder is present but not chosen; must fail on the noscrypt opt-in build. | Low. **Checkpoint.** |
 | 9 | Memory and stack: stack high-water marks for `nostr_init`, key generation, signing and verifying; free heap around `nostr_init`; `idf.py size-components` for both backends, each measured right after its own build (the size report rebuilds first); the README's 2/3/4 KB table rerun at `-O2`. Added after step 7: (1) rerun sign-and-verify in a 12 KB task, to check that 6,144 bytes is real and not a measurement artifact; (2) measure signing, verifying and key generation separately; (3) measure the noscrypt opt-in the same way, for comparison; (4) ESP-IDF's default `app_main` stack (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`, 3584 bytes by default; the smoke app sets 8192) is smaller than these numbers, so the README must tell app developers clearly how much stack signing needs and how to raise it. | `test/esp-idf/main/test_main.c`; `README.md` stack section only if numbers change; `CLAUDE.md` known facts | Board A and QEMU. | If 4 KB is too tight, the recommendation changes (docs only). |
-| 10 | CI in the existing `build.yml`: `build-esp-idf` matrix (v5.4.1 and v5.5.6 with secp256k1, each with QEMU smoke test, license list and noscrypt check; v5.4.1 noscrypt opt-in); check that "Linux mbedTLS crypto paths" builds with secp256k1 and runs the new tests. | `.github/workflows/build.yml` | Fork CI green (macOS capacity reported, not retried blindly). | Shared workflow: keep the change to the matrix lines and one step. |
+| 10 | CI in the existing `build.yml`: `build-esp-idf` matrix (v5.4.1 and v5.5.6 with secp256k1, each with QEMU smoke test, license list and noscrypt check; v5.4.1 noscrypt opt-in, moved to v5.5.6 in `5caa6af`); check that "Linux mbedTLS crypto paths" builds with secp256k1 and runs the new tests. | `.github/workflows/build.yml` | Fork CI green (macOS capacity reported, not retried blindly). | Shared workflow: keep the change to the matrix lines and one step. |
 | 11 | Docs: `BASELINE.md` M3 section (counts, sizes, stack, license list); `UPSTREAM.md` #11 and "Deliberate differences"; `CLAUDE.md` stack fact. | `docs/esp32/`, `CLAUDE.md` | Review. | Low. |
 | 12 | Board A: flash (ask first), `SMOKE-PASS`. PR inside the fork only: `gh pr create --repo sqlmon/libnostr-c-esp32 --base esp32-noscrypt-free` (ask first). CodeRabbit comments go to the developer with an assessment and, where possible, a test; never merged with a red check. | n/a | n/a | n/a |
 
@@ -90,6 +90,7 @@ Our message (stand-in names): "The crypto backend is set to noscrypt (CONFIG_…
 
 ## Notes for later milestones
 
+- **No release or tag of the fork until M4:** on the secp256k1 default, `nostr_key_ecdh` returns a different value (SHA-256 of the shared point, not the raw x-coordinate) with a success status ([UPSTREAM.md](UPSTREAM.md) entry 1), so a release before M4 could silently break interoperability.
 - **M7 (relay client):** `nostr_event_from_json` leaves `*event` pointing at freed memory when it fails ([UPSTREAM.md](UPSTREAM.md) #13), and malformed events from a relay trigger exactly that. M7's callers must not destroy the event when parsing fails: treat the output as unset unless the call returned `NOSTR_OK` (or fix #13 first).
 
 ## Deliberate differences from upstream (to record in `UPSTREAM.md`)
