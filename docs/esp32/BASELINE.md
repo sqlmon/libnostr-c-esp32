@@ -271,3 +271,54 @@ On `3ccf02d` (runs 44660359761 and 44660359716, which include `31e453d`), all 12
 - **Smoke app** (ESP-IDF 5.5.6, `esp32s3`, built only): with a freshly generated sdkconfig, `CONFIG_COMPILER_OPTIMIZATION_PERF=y` from #84 applies, so the library and our M2 Unity tests compile at `-O2` for the first time. Builds; `libnostr_test.bin` 0x3b330 bytes, 77% of the app partition free. **219 warnings:** 217 from secp256k1-frost (`-Wunused-function`, as in M2) and 2 `-Wuse-after-free` in upstream code, logged as [UPSTREAM.md](UPSTREAM.md) #10.
 - **Without the linker workaround** the secp256k1 build fails to link, as in M1 ([UPSTREAM.md](UPSTREAM.md) #2): still needed after the sync.
 - **Fork CI** on `2b8ea0a` and `21d3073` (runs 45642931074 and 45642931419): every job that got a runner passed, including `build-esp-idf` in QEMU and Windows (14/14, now counting failures after #86); the macOS jobs never got a runner (GitHub capacity).
+
+## M3 noscrypt-free ESP32 build (2026-11-30)
+
+Branch `m3-noscrypt-free` from `esp32-noscrypt-free` `e4d75ca`; plan and step-by-step results in [M3-PLAN.md](M3-PLAN.md). ESP-IDF 5.5.6, `esp32s3`, `-O2`, board A.
+
+### Mac (macOS, Debug, noscrypt off, linker workaround)
+
+| Build | Programs | Unity checks | Failures |
+|---|---|---|---|
+| secp256k1 + OpenSSL | 18/18 | 386 | 0 |
+| secp256k1 + mbedTLS crypto paths | 17/17 | 381 | 0 |
+
+New since the sync (368 checks): `test_bip340` (5 checks: all 19 official BIP-340 vectors, pinned by commit), `test_known_event` (8 checks, including an event made and signed by nostr-tools 2.26.1) and `test_init_entropy` (5 checks, OpenSSL only; UPSTREAM.md #11; 3 before the publication-order fix from PR #1's review). Without cJSON the three nostr-tools event checks are ignored.
+
+### Board A
+
+The smoke app compiles the same two test files as the Mac.
+
+| Firmware | Backend | Result |
+|---|---|---|
+| `v0.3.0-62-gade425b` | secp256k1 (default) | `30 Tests 0 Failures 0 Ignored`, `SMOKE-PASS` (twice) |
+| `v0.3.0-62-gade425b` | noscrypt opt-in | `30 Tests 0 Failures 0 Ignored`, `SMOKE-PASS` |
+
+Stack (most used, in roomy tasks) and heap:
+
+| Measurement | secp256k1 | noscrypt |
+|---|---|---|
+| Heap used by `nostr_init` | 1,032 bytes | 1,032 bytes |
+| First random draw after `nostr_init` | 1,072 | 1,060 |
+| Key generation | 2,640 and 2,832 (two runs) | 2,932 |
+| Signing only | 3,064 | 6,108 |
+| Verifying only | 6,056 | 6,124 |
+| Sign and verify (8 KB task / 12 KB task) | 6,144 / 6,144 | 6,204 / 6,196 |
+
+Without the step 7 fix (throwaway build, never pushed), the first draw after `nostr_init` used 2,208 bytes. `nostr_init`'s own stack (measured from `efffe2e` on; firmware `v0.3.0-67-gb6dd0a5`, secp256k1): **2,812 bytes**, with the other figures within about 100 bytes of the table (signing 3,176, verifying 6,056, key generation 2,636), `30 Tests 0 Failures 0 Ignored`, `SMOKE-PASS`. Advice for app developers: [ESP-IDF.md](ESP-IDF.md).
+
+### Size
+
+| Build | App image | Component total | libnostr-c | secp256k1-frost | noscrypt |
+|---|---|---|---|---|---|
+| Smoke app, secp256k1 | 0x4ddd0, 70% free | 325,307 bytes | 3,955 | 57,862 | 0 |
+| Smoke app, noscrypt opt-in | 0x4dde0, 70% free | 325,318 bytes | 3,960 | 57,394 | 510 |
+| Project with only libnostr-c (no tests) | 0x3a320, 77% free | n/a | | | |
+
+The smoke app grew from 0x3b330 to 0x4d4c0 bytes when the M3 tests were added (step 4). That growth comes from the tests and the code they pull in (the test code itself is 19,893 bytes; also the cJSON parser, secp256k1 functions the tests call directly, and C library parts), not from the library: libnostr-c is 3,955 bytes in the firmware, and a project with the library but no tests is smaller than the smoke app before step 4. Measured indirectly; the exact split was not measured.
+
+### Licences (app image, map file as the authority)
+
+`scripts/esp32/linked_licenses.py` on the default smoke app (after the fix from PR #1's review that judges only objects kept in the image): 39 archives, 290 objects kept, 169 more pulled in but fully discarded by `--gc-sections` and not judged. Kept: 195 Apache-2.0, 59 newlib (BSD-style collection), 27 MIT, 9 mbedTLS "Apache-2.0 OR GPL-2.0-or-later" (used under Apache-2.0), 1 `libgcc`/`libstdc++` object (GPL-3.0 with the GCC Runtime Library Exception), 2 BSD. Result: meets the rule (no LGPL, no GPL without an exception). (Before that fix it counted every pulled-in object: 42 archives.) `check_no_noscrypt.py`: map members 0, noscrypt functions 0. The noscrypt opt-in fails both checks (`noscrypt.c`, `nc-crypto.c`: LGPL). A project with only libnostr-c: 37 archives, 258 objects kept, passes. The bootloader image is ESP-IDF code (Apache-2.0) and is not traced.
+
+`esp-idf-sbom` 1.5.0 and its dependencies are pinned in `scripts/esp32/esp-idf-sbom-requirements.txt`; its `--rem-unused` list still includes components that are not linked (for example Bluetooth), so the map file decides.

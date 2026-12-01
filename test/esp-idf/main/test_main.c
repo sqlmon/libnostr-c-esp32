@@ -28,6 +28,7 @@
 #include <stdint.h>
 #include "nostr.h"
 #include "unity.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -63,10 +64,153 @@ static void draw_task(void *arg) {
     vTaskDelete(NULL);
 }
 
+/* Stack measurements (M3 step 7). Each case runs in a roomy task so it cannot
+ * overflow, prints the most stack it used, and fails cleanly if less than 1 KB
+ * stays free. Both run straight after test_nostr_init, before any other draw in
+ * app_main, so the first case is the first random draw after init: on the
+ * secp256k1 backend nostr_init() seeds the RNG, so this draw should not pay the
+ * seeding cost (about 500 bytes, README "ESP-IDF stack requirement"). */
+#define MEASURE_TASK_STACK 8192
+#define MEASURE_MIN_FREE 1024
+
+typedef int (*measured_fn)(void);
+static SemaphoreHandle_t g_measure_done;
+static measured_fn g_measure_fn;
+static volatile int g_measure_rc;
+static volatile UBaseType_t g_measure_free_min;
+
+static void measure_task(void *arg) {
+    (void)arg;
+    g_measure_rc = g_measure_fn();
+    g_measure_free_min = uxTaskGetStackHighWaterMark(NULL); /* bytes on ESP-IDF */
+    xSemaphoreGive(g_measure_done);
+    vTaskDelete(NULL);
+}
+
+static void run_measured_in(const char *label, measured_fn fn, uint32_t stack) {
+    g_measure_fn = fn;
+    g_measure_rc = -1;
+    g_measure_done = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(g_measure_done);
+    TEST_ASSERT_EQUAL_INT(pdPASS, xTaskCreate(measure_task, "measure", stack, NULL, 5, NULL));
+    TEST_ASSERT_EQUAL_INT(pdTRUE, xSemaphoreTake(g_measure_done, pdMS_TO_TICKS(10000)));
+    vSemaphoreDelete(g_measure_done);
+    printf("STACK %s: used %u of %u bytes\n", label,
+           (unsigned)(stack - g_measure_free_min), (unsigned)stack);
+    TEST_ASSERT_EQUAL_INT(1, g_measure_rc);
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(MEASURE_MIN_FREE, g_measure_free_min);
+}
+
+static void run_measured(const char *label, measured_fn fn) {
+    run_measured_in(label, fn, MEASURE_TASK_STACK);
+}
+
 /* Deadlock case: nostr_init() seeds through the same path the RNG uses. A
- * regression here hangs rather than fails, which is why CI bounds the run. */
+ * regression here hangs rather than fails, which is why CI bounds the run.
+ * It runs in a measured task, so its own stack is reported too (on the
+ * secp256k1 backend it seeds the RNG and randomises the secp256k1 context). */
+static int init_once(void) {
+    return nostr_init() == NOSTR_OK;
+}
+
 static void test_nostr_init(void) {
-    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_init());
+    size_t before = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    run_measured("nostr_init", init_once);
+    /* The measuring task deleted itself; its stack is freed by the idle task. */
+    vTaskDelay(pdMS_TO_TICKS(10));
+    size_t after = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    printf("HEAP nostr_init: free before %u, after %u, used %d bytes\n",
+           (unsigned)before, (unsigned)after, (int)before - (int)after);
+}
+
+static int first_draw(void) {
+    uint8_t buf[32];
+    return nostr_random_bytes(buf, sizeof(buf)) == 1;
+}
+
+static int sign_and_verify(void) {
+    static const char privkey_hex[] =
+        "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef"; /* BIP-340 row 1 */
+    nostr_keypair kp;
+    nostr_event *ev = NULL;
+    int created = 0;
+    int ok = 0;
+    nostr_keypair_init(&kp);
+    /* nostr_event_create can leave ev pointing at freed memory when it fails
+     * (UPSTREAM.md #13), so destroy only an event that was created. */
+    if (nostr_keypair_from_private_hex(&kp, privkey_hex) == NOSTR_OK &&
+        (created = (nostr_event_create(&ev) == NOSTR_OK)) &&
+        nostr_event_set_content(ev, "measured") == NOSTR_OK) {
+        ev->kind = 1;
+        ev->created_at = 1700000000;
+        ok = nostr_event_sign(ev, &kp.privkey) == NOSTR_OK &&
+             nostr_event_verify(ev) == NOSTR_OK;
+    }
+    if (created) nostr_event_destroy(ev);
+    nostr_keypair_destroy(&kp);
+    return ok;
+}
+
+/* Separate steps (M3 step 9): the key and event are prepared outside the
+ * measured task, so each task does one thing only. */
+static const char g_fixed_privkey_hex[] =
+    "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef"; /* BIP-340 row 1 */
+static nostr_keypair g_fixed_kp;
+static nostr_event *g_fixed_ev;
+
+static int key_generation(void) {
+    nostr_keypair kp;
+    nostr_keypair_init(&kp);
+    int ok = nostr_keypair_generate(&kp) == NOSTR_OK;
+    nostr_keypair_destroy(&kp);
+    return ok;
+}
+
+static int sign_only(void) {
+    return nostr_event_sign(g_fixed_ev, &g_fixed_kp.privkey) == NOSTR_OK;
+}
+
+static int verify_only(void) {
+    return nostr_event_verify(g_fixed_ev) == NOSTR_OK;
+}
+
+static void test_stack_of_the_first_draw_after_init(void) {
+    run_measured("first draw after init", first_draw);
+}
+
+static void test_stack_of_key_generation(void) {
+    run_measured("key generation", key_generation);
+}
+
+static void test_stack_of_signing(void) {
+    nostr_keypair_init(&g_fixed_kp);
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_keypair_from_private_hex(&g_fixed_kp, g_fixed_privkey_hex));
+    /* Set g_fixed_ev only after a successful create (UPSTREAM.md #13). */
+    nostr_event *ev = NULL;
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_event_create(&ev));
+    g_fixed_ev = ev;
+    g_fixed_ev->kind = 1;
+    g_fixed_ev->created_at = 1700000000;
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_event_set_content(g_fixed_ev, "measured"));
+    run_measured("signing only", sign_only);
+}
+
+static void test_stack_of_verifying(void) {
+    TEST_ASSERT_NOT_NULL(g_fixed_ev);
+    run_measured("verifying only", verify_only);
+    nostr_event_destroy(g_fixed_ev);
+    g_fixed_ev = NULL;
+    nostr_keypair_destroy(&g_fixed_kp);
+}
+
+static void test_stack_of_sign_and_verify(void) {
+    run_measured("sign and verify", sign_and_verify);
+}
+
+/* Same work in a bigger task: if the figure above were a measuring artefact
+ * (for example a fixed-size buffer), it would change with the task size. */
+static void test_stack_of_sign_and_verify_in_a_12kb_task(void) {
+    run_measured_in("sign and verify (12 KB task)", sign_and_verify, 12288);
 }
 
 static void test_draw_after_init_does_not_deadlock_and_fills_the_buffer(void) {
@@ -155,6 +299,11 @@ static void test_no_two_concurrent_draws_returned_identical_bytes(void) {
     TEST_ASSERT_EQUAL_INT(0, dup);
 }
 
+/* M3: the same BIP-340 vector and known-event tests the Mac runs, compiled from
+ * tests/test_bip340.c and tests/test_known_event.c (see main/CMakeLists.txt). */
+void run_bip340_tests(void);
+void run_known_event_tests(void);
+
 /* The public API the RNG feeds. */
 static void test_nostr_keypair_generate(void) {
     nostr_keypair kp;
@@ -168,6 +317,12 @@ void app_main(void) {
 
     UNITY_BEGIN();
     RUN_TEST(test_nostr_init);
+    RUN_TEST(test_stack_of_the_first_draw_after_init);
+    RUN_TEST(test_stack_of_key_generation);
+    RUN_TEST(test_stack_of_signing);
+    RUN_TEST(test_stack_of_verifying);
+    RUN_TEST(test_stack_of_sign_and_verify);
+    RUN_TEST(test_stack_of_sign_and_verify_in_a_12kb_task);
     RUN_TEST(test_draw_after_init_does_not_deadlock_and_fills_the_buffer);
     RUN_TEST(test_draw_of_4096_bytes_succeeds);
     RUN_TEST(test_bytes_past_the_1024_byte_drbg_limit_are_filled);
@@ -178,6 +333,8 @@ void app_main(void) {
     RUN_TEST(test_no_concurrent_draw_returned_all_zeros);
     RUN_TEST(test_no_two_concurrent_draws_returned_identical_bytes);
     RUN_TEST(test_nostr_keypair_generate);
+    run_bip340_tests();
+    run_known_event_tests();
     int failures = UNITY_END();
 
     if (failures == 0) {

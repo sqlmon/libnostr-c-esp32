@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, esp32-noscrypt-free ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, esp32-noscrypt-free ]
     types: [ opened, synchronize, reopened, ready_for_review ]
 
 jobs:
@@ -214,12 +214,42 @@ jobs:
           cd build
           ctest --output-on-failure
 
+      # The official BIP-340 vectors and the nostr-tools event, on the same
+      # mbedTLS crypto paths the ESP32 build uses. Fails if either did not run.
+      - name: Confirm the BIP-340 vectors and the known event ran
+        run: |
+          cd build
+          ctest -R '^(bip340_tests|known_event_tests)$' -V > vectors.log 2>&1 || { cat vectors.log; exit 1; }
+          grep -E '^[0-9]+: [0-9]+ Tests 0 Failures' vectors.log
+          test "$(grep -cE '^[0-9]+: [0-9]+ Tests 0 Failures' vectors.log)" -eq 2
+
   build-esp-idf:
     # Builds third-party sources; no reason to hold a writable job token.
     permissions:
       contents: read
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
+    name: "ESP-IDF ${{ matrix.idf }} (${{ matrix.backend }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Default backend (MIT): secp256k1-frost comes from the commit pinned
+          # in idf_component.yml; noscrypt must not reach the firmware.
+          # v5.4.1's own QEMU (esp_develop_9.0.0_20240606) crashes in its SHA
+          # DMA model once the smoke app hashes ("free(): double free detected
+          # in tcache 2"), so this entry runs the firmware on the QEMU that
+          # ESP-IDF v5.5.6 ships, pinned by checksum.
+          - idf: v5.4.1
+            backend: secp256k1
+            qemu_url: https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20260417/qemu-xtensa-softmmu-esp_develop_9.2.2_20260417-x86_64-linux-gnu.tar.xz
+            qemu_sha256: 0eecb2a34a5586c0e59110f77b9343b7b336e82fdb0e1a30e1dc1bab8a547e35
+          - idf: v5.5.6
+            backend: secp256k1
+          # noscrypt opt-in: still builds and runs, and the licence checks
+          # must report it, which proves they can catch it.
+          - idf: v5.5.6
+            backend: noscrypt
     steps:
       - uses: actions/checkout@v4
         with:
@@ -227,19 +257,13 @@ jobs:
           path: libnostr-c
 
       - uses: actions/checkout@v4
+        if: matrix.backend == 'noscrypt'
         with:
           persist-credentials: false
           repository: privkeyio/noscrypt
           # Commit, not branch: the same revision keep-esp32 pins.
           ref: 02e47e81eb9338d8cb9ae84a14a3992f00f4a651 # esp-idf-support (v0.1.15)
           path: noscrypt
-
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          repository: privkeyio/secp256k1-frost
-          ref: 746dbbea5c34dde963c9bd55bc7474b2d50fa597 # esp-idf-support
-          path: secp256k1-frost
 
       # Build and run in ONE container. The esp-idf-ci-action builds inside
       # its own container at /app/..., and CMake bakes that absolute path into
@@ -254,19 +278,34 @@ jobs:
       # job covers the same logic against 2.x; this covers the 3.x ESP-IDF
       # ships, on the FreeRTOS scheduler the data-race case needs.
       - name: Build and run the on-target smoke test under QEMU
+        env:
+          BACKEND: ${{ matrix.backend }}
+          QEMU_URL: ${{ matrix.qemu_url }}
+          QEMU_SHA256: ${{ matrix.qemu_sha256 }}
         run: |
           set -euo pipefail
-          docker run --rm -v "$GITHUB_WORKSPACE":/w -w /w/libnostr-c/test/esp-idf \
-            espressif/idf:v5.4.1 bash -lc '
+          docker run --rm -e BACKEND -e QEMU_URL -e QEMU_SHA256 -v "$GITHUB_WORKSPACE":/w -w /w/libnostr-c/test/esp-idf \
+            espressif/idf:${{ matrix.idf }} bash -lc '
               set -eu
               . "$IDF_PATH/export.sh" >/dev/null
-              idf.py set-target esp32s3 >/dev/null
-              idf.py build
+              opt=""
+              if [ "$BACKEND" = noscrypt ]; then opt="-DNOSTR_SMOKE_NOSCRYPT=ON"; fi
+              idf.py $opt set-target esp32s3 >/dev/null
+              idf.py $opt build
 
-              python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
-              . "$IDF_PATH/export.sh" >/dev/null
+              if [ -n "${QEMU_URL:-}" ]; then
+                # A pinned QEMU, checked against its published SHA-256.
+                python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], \"/tmp/qemu.tar.xz\")" "$QEMU_URL"
+                echo "$QEMU_SHA256  /tmp/qemu.tar.xz" | sha256sum -c -
+                mkdir -p /tmp/qemu-pinned && tar -xJf /tmp/qemu.tar.xz -C /tmp/qemu-pinned
+                export PATH="$(dirname "$(find /tmp/qemu-pinned -name qemu-system-xtensa -type f | head -1)"):$PATH"
+              else
+                python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
+                . "$IDF_PATH/export.sh" >/dev/null
+              fi
               command -v qemu-system-xtensa >/dev/null \
-                || { echo "qemu-system-xtensa not on PATH after install" >&2; exit 1; }
+                || { echo "qemu-system-xtensa not on PATH" >&2; exit 1; }
+              qemu-system-xtensa --version | head -1
 
               # Only to generate qemu_flash.bin and qemu_efuse.bin; its own
               # launch wants an interactive terminal and is discarded. Output is
@@ -293,6 +332,53 @@ jobs:
             tail -40 libnostr-c/test/esp-idf/qemu.log >&2
             exit 1
           fi
+
+      # Both checks decide on what is in the firmware (map file and symbols).
+      # Default backend: they must pass. Opt-in: they must report noscrypt
+      # (exit 1 exactly; 2 would mean the check could not run).
+      - name: Licence checks (no noscrypt; allowed licences only)
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          docker run --rm -e BACKEND -v "$GITHUB_WORKSPACE":/w -w /w/libnostr-c/test/esp-idf \
+            espressif/idf:${{ matrix.idf }} bash -lc '
+              set -u
+              . "$IDF_PATH/export.sh" >/dev/null
+              failed=0
+              python ../../scripts/esp32/test_map_members.py || failed=1
+              for check in check_no_noscrypt.py linked_licenses.py; do
+                echo "=== $check"
+                python ../../scripts/esp32/$check build; rc=$?
+                if [ "$BACKEND" = noscrypt ]; then
+                  if [ $rc -ne 1 ]; then echo "::error::$check should report noscrypt (exit 1), got $rc"; failed=1; fi
+                elif [ $rc -ne 0 ]; then
+                  echo "::error::$check failed (exit $rc)"; failed=1
+                fi
+              done
+              exit $failed
+            '
+
+      # Software bill of materials for the default backend, kept as a build
+      # result. Informational; the checks above decide pass or fail.
+      - name: SBOM (esp-idf-sbom, pinned)
+        if: matrix.backend == 'secp256k1'
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -w /w/libnostr-c/test/esp-idf \
+            espressif/idf:${{ matrix.idf }} bash -lc '
+              set -eu
+              . "$IDF_PATH/export.sh" >/dev/null
+              python -m pip install --quiet -r ../../scripts/esp32/esp-idf-sbom-requirements.txt
+              esp-idf-sbom --no-progress --no-color create --rem-unused --format spdx-json \
+                -o build/sbom.spdx.json build/project_description.json
+            '
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.backend == 'secp256k1'
+        with:
+          name: sbom-esp-idf-${{ matrix.idf }}
+          path: libnostr-c/test/esp-idf/build/sbom.spdx.json
 
   build-windows:
     # Builds third-party sources; no reason to hold a writable job token.

@@ -1,0 +1,2 @@
+# Added by -DNOSTR_SMOKE_NOSCRYPT=ON (see CMakeLists.txt): the noscrypt opt-in.
+CONFIG_NOSTR_CRYPTO_NOSCRYPT=y

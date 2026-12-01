@@ -13,7 +13,9 @@ if(ESP_PLATFORM)
         "src/nip44.c"
     )
 
-    set(NOSTR_ESP_REQUIRES mbedtls noscrypt espressif__cjson)
+    # secp256k1-frost is always required (noscrypt needs it too), so the
+    # component list does not depend on the backend chosen in menuconfig.
+    set(NOSTR_ESP_REQUIRES mbedtls espressif__cjson secp256k1-frost)
     set(NOSTR_ESP_PRIV_REQUIRES esp_system)
 
     set(NOSTR_FEATURE_JSON_ENHANCED 1)
@@ -30,9 +32,24 @@ if(ESP_PLATFORM)
 
     set(NOSTR_FEATURE_ENCODING 1)
     set(NOSTR_FEATURE_NIP13 1)
-    set(NOSTR_FEATURE_CRYPTO_NOSCRYPT 1)
-    set(HAVE_NOSCRYPT 1)
     set(HAVE_MBEDTLS 1)
+
+    # Crypto backend, chosen in menuconfig (Kconfig): secp256k1 by default,
+    # noscrypt as an opt-in. ESP-IDF fixes the component list before menuconfig
+    # settings are loaded, so noscrypt is never requested here: with the opt-in,
+    # it must already be part of the project, and is linked below.
+    if(CONFIG_NOSTR_CRYPTO_NOSCRYPT)
+        idf_build_get_property(nostr_build_components BUILD_COMPONENTS)
+        if(NOT "noscrypt" IN_LIST nostr_build_components)
+            message(FATAL_ERROR "CONFIG_NOSTR_CRYPTO_NOSCRYPT is set but noscrypt is not part of this project. Add the noscrypt folder to EXTRA_COMPONENT_DIRS (and to COMPONENTS if the project limits its components), or choose secp256k1 in menuconfig (libnostr-c > Crypto backend).")
+        endif()
+        set(NOSTR_FEATURE_CRYPTO_NOSCRYPT 1)
+        set(HAVE_NOSCRYPT 1)
+    else()
+        set(NOSTR_FEATURE_CRYPTO_SECP256K1 1)
+        set(HAVE_SECP256K1 1)
+        set(HAVE_SCHNORRSIG_SIGN32 1)
+    endif()
     configure_file(
         "${CMAKE_CURRENT_LIST_DIR}/include/nostr_features.h.in"
         "${build_dir}/nostr_features.h"
@@ -45,6 +62,10 @@ if(ESP_PLATFORM)
         REQUIRES ${NOSTR_ESP_REQUIRES}
         PRIV_REQUIRES ${NOSTR_ESP_PRIV_REQUIRES}
     )
+
+    if(CONFIG_NOSTR_CRYPTO_NOSCRYPT)
+        idf_component_optional_requires(PRIVATE noscrypt)
+    endif()
 
     target_compile_definitions(${COMPONENT_LIB} PUBLIC
         NOSTR_FEATURE_STD=1

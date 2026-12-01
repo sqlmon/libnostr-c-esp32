@@ -18,6 +18,9 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 | 8 | [cmake --install ships the header template, not the generated header](#8-cmake---install-ships-the-header-template-not-the-generated-header) | found |
 | 9 | [Event and zap tests fail in builds without cJSON](#9-event-and-zap-tests-fail-in-builds-without-cjson) | merged (with #4) |
 | 10 | [Tag arena growth uses the old pointer after realloc](#10-tag-arena-growth-uses-the-old-pointer-after-realloc) | found (not reported upstream yet) |
+| 11 | [secp256k1 context is never randomised](#11-secp256k1-context-is-never-randomised) | fix ready (not reported upstream yet) |
+| 12 | [README's 4 KB stack advice is too small for signing and verifying](#12-readmes-4-kb-stack-advice-is-too-small-for-signing-and-verifying) | found (not reported upstream yet) |
+| 13 | [Event create and parse leave a dangling pointer on failure](#13-event-create-and-parse-leave-a-dangling-pointer-on-failure) | found (not reported upstream yet) |
 
 ---
 
@@ -139,7 +142,51 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 - **Platform:** all; the warning only shows in GCC builds with optimisation (seen in the ESP-IDF build). Found during the 2026-11-25 sync (see [BASELINE.md](BASELINE.md), "Sync with upstream").
 - **Status:** found, not reported upstream yet.
 
+## 11. secp256k1 context is never randomised
+
+- **What is wrong:** on the secp256k1 backend, `nostr_init` creates the secp256k1 context but never calls `secp256k1_context_randomize`, which secp256k1 recommends as side-channel protection for signing and key generation. The noscrypt path gets the equivalent from the random bytes `nostr_init` passes to `NCInitContext`.
+- **Second effect:** without noscrypt, `nostr_init` draws no random bytes at all, so the RNG is first seeded by the first key generation or signature, in whatever task makes it. The README's advice to call `nostr_init` early from a task with enough stack relies on `nostr_init` doing the seeding. Measured on board A (ESP32-S3, this fork's noscrypt-free build, -O2): the first random draw after `nostr_init` used 2208 bytes of stack without the fix and 1072 bytes with it.
+- **File and line** (upstream `21d3073`): `src/key.c:240`, in `nostr_init` (starts at `:211`).
+- **How to reproduce:** macOS, OpenSSL, `-DNOSTR_FEATURE_CRYPTO_NOSCRYPT=OFF`: the new `tests/test_init_entropy.c` replaces OpenSSL's random source to count and fail draws. On unchanged upstream code: `3 Tests 3 Failures` (no draw in `nostr_init`; `nostr_init` succeeds with a broken random source).
+- **Fix:** `nostr_init` draws 32 random bytes, calls `secp256k1_context_randomize`, and wipes the bytes with `secure_wipe`. If the draw or the randomisation fails, it destroys the context (and the noscrypt context, if any), releases its lock and returns `NOSTR_ERR_MEMORY`, as for a failed noscrypt draw. About 20 lines in `src/key.c`; the RNG keeps its own lock, so no deadlock (see the comment above `ctx_init_lock`).
+- **Proof (2026-11-30):** on the fix branch, `test_init_entropy` `3 Tests 0 Failures`; OpenSSL 16/16 programs, 371 checks; mbedTLS 15/15, 368 checks. On `m3-noscrypt-free` (cherry-picked): OpenSSL 18/18, 384 checks; mbedTLS 17/17, 381 checks; board A 26 tests, `SMOKE-PASS`, with the stack numbers above (the without-fix number came from a throwaway local build with the fix reverted, never pushed).
+- **Platform:** every build with the secp256k1 backend and no noscrypt (macOS, Linux, and this fork's ESP32 build).
+- **Publication order (2026-12-01):** CodeRabbit noted on this fork's PR #1 that the first version set `secp256k1_ctx` before randomising it and destroyed it on failure while it was already visible; signing and verifying read `secp256k1_ctx` without the init lock, so another task could use a half-ready or soon-destroyed context. The context is now built and randomised in a local variable and published only on success; on failure only the local one is destroyed. Two new checks watch `secp256k1_ctx` during the seed draw inside `nostr_init`: before `5 Tests 2 Failures`, after `5 Tests 0 Failures`; OpenSSL 16/16, 373 checks; mbedTLS 15/15, 368 checks.
+- **Status:** fix ready. Commits `9e0c284` and `2ef4387` on local branch `fix-secp256k1-context-randomize` (from `upstream/main` `21d3073`, not pushed, no PR); cherry-picked onto `m3-noscrypt-free` as `2e46475` and `74b7eeb`. Not reported upstream yet.
+
+## 12. README's 4 KB stack advice is too small for signing and verifying
+
+- **What is wrong:** the README's "ESP-IDF stack requirement" section says to call `nostr_random_bytes()`, key generation "or any signing entry point from a task with at least 4 KB of stack". It measured only the random generator's seeding. Signing and verifying need more: with upstream's own backend (noscrypt), at `-O2` (upstream's smoke app setting since #84), signing used 6,108 bytes and verifying 6,124 bytes of stack. A 4 KB task that signs or verifies overflows, and the crash then appears in unrelated code.
+- **File and line** (upstream `21d3073`): `README.md`, section "ESP-IDF stack requirement" (the bold advice and the table below it).
+- **How to reproduce:** board A (ESP32-S3), ESP-IDF 5.5.6, `-O2`, this fork's smoke app built with the noscrypt opt-in (`-DNOSTR_SMOKE_NOSCRYPT=ON`, `ade425b`): its measurement tests run each call in an 8 KB task and print the most stack used: `STACK signing only: used 6108 of 8192 bytes`, `STACK verifying only: used 6124 of 8192 bytes`, `STACK key generation: used 2932 of 8192 bytes`. With the secp256k1 backend: signing 3,064, verifying 6,056, key generation 2,640–2,832 bytes. The figure is not an artefact: sign plus verify used the same in a 12 KB task as in an 8 KB task.
+- **Also:** ESP-IDF's default main task stack (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`) is 3584 bytes, so verifying from `app_main` with default settings overflows.
+- **Proposed fix:** advise at least 8 KB for any task that signs or verifies, give the measured figures, and mention `CONFIG_ESP_MAIN_TASK_STACK_SIZE` and the misleading crash symptom. This fork's wording is in [ESP-IDF.md](ESP-IDF.md).
+- **Platform:** ESP-IDF (measured on ESP32-S3); the figures may differ on other chips and optimisation levels.
+- **Status:** found, not reported upstream yet.
+
+## 13. Event create and parse leave a dangling pointer on failure
+
+- **What is wrong:** `nostr_event_create` and `nostr_event_from_json` store the new event in `*event` first, and on a later failure free it but leave `*event` pointing at the freed memory. A caller that cleans up with `if (ev) nostr_event_destroy(ev)` after a failed call frees the event a second time.
+  - `nostr_event_create`: when `tag_arena_create` fails (out of memory), it calls `free(*event)` and returns `NOSTR_ERR_MEMORY`.
+  - `nostr_event_from_json`: the same after `tag_arena_create`, and on all nine later failure paths, which call `nostr_event_destroy(*event)` and return an error without clearing `*event`. These are reached by malformed input (for example an `id` that is not 64 hex characters), so a relay can trigger them.
+- **File and line** (upstream `21d3073`): `src/event.c:98–100` (`nostr_event_create`, from `:87`); `src/event.c:491–495` and the nine `nostr_event_destroy(*event)` calls up to `:596` (`nostr_event_from_json`, from `:473`). Present since the first commit (`71265bf`).
+- **How to reproduce:** call `nostr_event_from_json` with an event whose `"id"` is not valid hex (for example `"zz"`), then check `ev`. Checked on macOS (2026-12-01, throwaway program linked against the library): `rc=2 (NOSTR_OK=0) ev=non-NULL (dangling)`, i.e. the call returned `NOSTR_ERR_INVALID_EVENT` and left `ev` pointing at freed memory; destroying it again would be a double free.
+- **Proposed fix:** build the event in a local variable and assign `*event` only on success (or set `*event = NULL` on every failure path), and document that `*event` is untouched or NULL on failure.
+- **In this fork:** found by CodeRabbit on this fork's PR #1 for the smoke app; the smoke app now destroys only events whose creation succeeded and sets its shared event only after a successful create. The library itself is unchanged in M3.
+- **Platform:** all.
+- **Status:** found, not reported upstream yet.
+
 ---
+
+## Deliberate differences from upstream
+
+Made on purpose in this fork (M3); not bugs. Could be offered upstream later through issue [#75](https://github.com/privkeyio/libnostr-c/issues/75).
+
+- **ESP-IDF crypto backend:** a `Kconfig` choice (*libnostr-c → Crypto backend*) with secp256k1 as the default and noscrypt as an opt-in; upstream's ESP-IDF build always uses noscrypt. There is no `AUTO` on ESP-IDF, unlike #79's host switch: `AUTO` would silently add LGPL code whenever noscrypt happens to be in a project. With the opt-in, noscrypt must already be in the project, because ESP-IDF fixes the component list before menuconfig settings are loaded.
+- **`idf_component.yml`:** declares `secp256k1-frost` as a git dependency pinned to `746dbbea`, the commit upstream CI pins.
+- **Smoke app:** lists only the library by default (no noscrypt or secp256k1-frost sibling folders); `-DNOSTR_SMOKE_NOSCRYPT=ON` adds the noscrypt folder and `sdkconfig.noscrypt`. It also runs the BIP-340 vector and known-event tests and the stack measurements.
+- **CI:** `build-esp-idf` is a matrix (secp256k1 on ESP-IDF v5.4.1 and v5.5.6, noscrypt opt-in on v5.5.6; v5.4.1 on the QEMU that v5.5.6 ships, pinned by checksum) with licence checks (`scripts/esp32/`); pull requests to `esp32-noscrypt-free` trigger the workflows.
+- **README:** one line pointing to [ESP-IDF.md](ESP-IDF.md); upstream's text is otherwise unchanged.
 
 ## Later upstream changes that affect this fork
 
