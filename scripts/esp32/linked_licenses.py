@@ -37,6 +37,8 @@ DUAL_LICENSE_EXCEPTIONS = {
 # hand: (path suffix, licence, evidence).
 REVIEWED_SOURCES = [
     ("components/nvs_flash/src/nvs_partition_lookup.cpp", "Apache-2.0", "ESP-IDF LICENSE (Apache-2.0); no header"),
+    ("components/esp_system/port/arch/xtensa/panic_handler_asm.S", "Apache-2.0",
+     "ESP-IDF LICENSE (Apache-2.0); no header in v5.4.1, tagged Apache-2.0 by Espressif in v5.5.6"),
     ("secp256k1-frost/src/precomputed_ecmult.c", "MIT", "secp256k1-frost COPYING (MIT); generated table"),
     ("secp256k1-frost/src/precomputed_ecmult_gen.c", "MIT", "secp256k1-frost COPYING (MIT); generated table"),
 ]
