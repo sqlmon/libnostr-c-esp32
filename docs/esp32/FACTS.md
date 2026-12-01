@@ -2,13 +2,14 @@
 
 Facts about this fork that are likely to change, each with its **source of truth** (the one place that defines it) and every **living document** that still repeats it inline. Living documents otherwise link here instead of repeating values. Snapshots (dated entries in [BASELINE.md](BASELINE.md), the plan's decisions and step results, commit messages, posted PR text) record what was true at the time and are not updated.
 
-**Rule:** when a change affects a fact here, update this register and every place listed under "Inline repeats" in the same commit, then run:
+**Rule:** when a change affects a fact here, update this register and every place listed under "Inline repeats" in the same commit, then run the check:
 
 ```sh
-python3 scripts/esp32/check_facts.py
+python3 scripts/esp32/check_facts.py        # strict: needs the local-only branches (the developer's Mac)
+python3 scripts/esp32/check_facts.py --ci   # any clone, including a fresh one; what CI runs
 ```
 
-It reads each fact from its source of truth and fails if this register or a listed place disagrees. It also checks that every commit hash cited in `docs/esp32/` and `CLAUDE.md` exists in the repository. CI runs it with `--ci`, which skips the commits listed under "Cited commits not on the fork".
+It reads each fact from its source of truth and fails if this register or a listed place disagrees. It also checks that every commit hash cited in `docs/esp32/` and `CLAUDE.md` exists in the repository. The strict form checks all of them, so it fails in a clone that lacks the commits listed under "Cited commits not on the fork"; `--ci` skips exactly those and works in any clone of the fork.
 
 ## Facts
 

@@ -81,5 +81,5 @@ Go step by step. Explain each change in a sentence or two before making it, show
 ## Working rules
 
 - **Facts register:** when a change affects a fact in `docs/esp32/FACTS.md`, update the register and every place it lists under "Inline repeats" in the same commit.
-- **Run the facts check before committing** any change to the docs or to a source of truth listed in `docs/esp32/FACTS.md`: `python3 scripts/esp32/check_facts.py` (about a second; CI runs it with `--ci`).
+- **Run the facts check before committing** any change to the docs or to a source of truth listed in `docs/esp32/FACTS.md`. On this Mac, which has the local-only branches, use the strict form: `python3 scripts/esp32/check_facts.py` (about a second). In any other clone, including a fresh one, use `python3 scripts/esp32/check_facts.py --ci`, which skips the commits listed in FACTS.md as not on the fork; CI runs that form.
 - **Shell loops in bash, not zsh:** run loops over lists of values with `bash -c '…'`. zsh does not split an unquoted variable into words, which broke three helper commands in M3 (a list of build folders, a list of CI run IDs, and pairs of values).
