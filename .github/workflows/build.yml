@@ -167,6 +167,8 @@ jobs:
           # Otherwise the token is written into .git/config, where any later
           # step, including the third-party build below, can read it.
           persist-credentials: false
+          # Full history and tags, so the facts check can find cited commits.
+          fetch-depth: 0
 
       - name: Install dependencies
         run: |
@@ -222,6 +224,14 @@ jobs:
           ctest -R '^(bip340_tests|known_event_tests)$' -V > vectors.log 2>&1 || { cat vectors.log; exit 1; }
           grep -E '^[0-9]+: [0-9]+ Tests 0 Failures' vectors.log
           test "$(grep -cE '^[0-9]+: [0-9]+ Tests 0 Failures' vectors.log)" -eq 2
+
+      # Last, so the crypto tests above always run and report first; it also
+      # runs when they fail, and a stale fact still fails the job.
+      # docs/esp32/FACTS.md against its sources of truth, and every commit
+      # cited in docs/esp32/ and CLAUDE.md (local-only commits are skipped).
+      - name: Check the facts register and cited commits
+        if: ${{ !cancelled() }}
+        run: python3 scripts/esp32/check_facts.py --ci
 
   build-esp-idf:
     # Builds third-party sources; no reason to hold a writable job token.

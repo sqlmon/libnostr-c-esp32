@@ -8,7 +8,7 @@ Started from `esp32-noscrypt-free` at `e4d75ca` (identical to upstream `21d3073`
 
 ## Status (2026-11-30)
 
-Steps 1–12 done: `m3-noscrypt-free` is pushed and open as this fork's PR #1 against `esp32-noscrypt-free`; CI is green on all 15 jobs (from `f4d50ac`), and CodeRabbit's findings are answered there. `nostr_init`'s own stack measured on board A: 2,812 bytes. Not merged yet; when it is, use a merge commit (the docs cite these commit hashes). Results: [BASELINE.md](BASELINE.md) ("M3 noscrypt-free ESP32 build"); guide for app developers: [ESP-IDF.md](ESP-IDF.md); upstream findings #11 and #12 and the deliberate differences: [UPSTREAM.md](UPSTREAM.md).
+M3 is done: `m3-noscrypt-free` was merged into `esp32-noscrypt-free` with a merge commit (`17a6a88`, this fork's PR #1), so the commits the docs cite stay reachable; CodeRabbit's findings are answered there. Current figures (tests, stack, pins, CI matrix): [FACTS.md](FACTS.md). Results: [BASELINE.md](BASELINE.md) ("M3 noscrypt-free ESP32 build"); guide for app developers: [ESP-IDF.md](ESP-IDF.md); upstream findings #11 and #12 and the deliberate differences: [UPSTREAM.md](UPSTREAM.md).
 
 ## Findings in the current code
 
