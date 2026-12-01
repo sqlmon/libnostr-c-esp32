@@ -7,8 +7,9 @@ Usage (after `idf.py build`):
 Scope: the app image only (project_description.json's app_elf). The bootloader
 image is ESP-IDF code (Apache-2.0) and is not traced.
 
-The map file is the authority: its "Archive member included" section names
-every object the linker put into the image. For each object built from source,
+The map file is the authority: of the objects its "Archive member included"
+section lists, only those with at least one non-zero-size section left in the
+memory map are in the image (--gc-sections can discard all of a member). For each object built from source,
 the licence comes from the source file's SPDX tag, else from standard licence
 wording in its header, else from REVIEWED_SOURCES below. Prebuilt archives must
 be on REVIEWED_PREBUILT.
@@ -56,6 +57,28 @@ REVIEWED_PREBUILT = [
     ("libxt_hal.a", "/components/xtensa/", "MIT",
      "Cadence; xtensa/hal.h SPDX MIT; ESP-IDF allows only Apache-2.0/MIT in this component"),
 ]
+
+def map_members(map_text):
+    """Archive members in a GNU ld map: (pulled in, kept in the image).
+
+    "Pulled in" is the "Archive member included to satisfy reference" list.
+    "Kept" is the subset with at least one non-zero-size input section in the
+    memory map ("Linker script and memory map"): --gc-sections can discard
+    every section of a member the linker pulled in, and such a member adds
+    nothing to the image. Both are sets of (archive path, member) pairs.
+    """
+    marker = "Archive member included to satisfy reference by file (symbol)"
+    if marker not in map_text or "Linker script and memory map" not in map_text:
+        return None, None
+    included = map_text.split(marker, 1)[1].split("Discarded input sections", 1)[0]
+    pulled = set(re.findall(r"^(\S+\.a)\(([^)]+)\)", included, re.M))
+    memory_map = map_text.split("Linker script and memory map", 1)[1]
+    kept = set()
+    for m in re.finditer(r"0x[0-9a-fA-F]+\s+0x([0-9a-fA-F]+)\s+(\S+\.a)\(([^)]+)\)", memory_map):
+        if int(m.group(1), 16) > 0:
+            kept.add((m.group(2), m.group(3)))
+    return pulled, kept & pulled
+
 
 SPDX = re.compile(r"SPDX-License-Identifier:\s*(.+?)\s*(?:\*/)?\s*$", re.M)
 # Checked first, so a GPL or LGPL header is named (and rejected), not mistaken for
@@ -121,14 +144,14 @@ def main(argv):
         print(f"ERROR: {exc}; run idf.py build first", file=sys.stderr)
         return 2
 
-    marker = "Archive member included to satisfy reference by file (symbol)"
-    if marker not in map_text:
-        print("ERROR: map file has no 'Archive member included' section", file=sys.stderr)
+    pulled, kept = map_members(map_text)
+    if pulled is None:
+        print("ERROR: map file has no archive-member list or memory map", file=sys.stderr)
         return 2
-    section = map_text.split(marker, 1)[1].split("Discarded input sections", 1)[0]
+    # Only members with code or data left in the image are judged.
     members = collections.defaultdict(set)
-    for m in re.finditer(r"^(\S+\.a)\(([^)]+)\)", section, re.M):
-        members[m.group(1)].add(m.group(2))
+    for archive, member in kept:
+        members[archive].add(member)
 
     obj_to_src = {}
     for e in commands:
@@ -137,7 +160,8 @@ def main(argv):
             obj_to_src[str((pathlib.Path(e["directory"]) / out).resolve())] = e["file"]
 
     print(f"Scope: app image {elf.name} only. The bootloader image is ESP-IDF code (Apache-2.0) and is not traced.")
-    print(f"{len(members)} archives contributed objects to the image.\n")
+    print(f"{len(members)} archives contributed objects to the image "
+          f"({len(kept)} objects kept; {len(pulled - kept)} more were pulled in but fully discarded, and are not judged).\n")
     problems, notes = [], set()
     summary = collections.Counter()
     home = str(pathlib.Path.home())
