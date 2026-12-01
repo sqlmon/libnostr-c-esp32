@@ -88,6 +88,10 @@ Our message (stand-in names): "The crypto backend is set to noscrypt (CONFIG_…
 
   The fix moves about 1.1 KB of stack (the DRBG seeding) out of the first draw and into `nostr_init`. Signing and verifying used 6144 bytes in both builds, well above the README's 4 KB advice; step 9 checks whether that round figure is real (for example with other task sizes) and what it means for the advice.
 
+## Notes for later milestones
+
+- **M7 (relay client):** `nostr_event_from_json` leaves `*event` pointing at freed memory when it fails ([UPSTREAM.md](UPSTREAM.md) #13), and malformed events from a relay trigger exactly that. M7's callers must not destroy the event when parsing fails: treat the output as unset unless the call returned `NOSTR_OK` (or fix #13 first).
+
 ## Deliberate differences from upstream (to record in `UPSTREAM.md`)
 
 - ESP32 default backend is secp256k1, and there is no `AUTO`: on ESP32, `AUTO` would silently add LGPL code whenever noscrypt happens to be in a project.
