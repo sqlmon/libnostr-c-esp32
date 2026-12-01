@@ -305,7 +305,7 @@ Stack (most used, in roomy tasks) and heap:
 | Verifying only | 6,056 | 6,124 |
 | Sign and verify (8 KB task / 12 KB task) | 6,144 / 6,144 | 6,204 / 6,196 |
 
-Without the step 7 fix (throwaway build, never pushed), the first draw after `nostr_init` used 2,208 bytes. `nostr_init`'s own stack is measured from `efffe2e` on (pending a board run). Advice for app developers: [ESP-IDF.md](ESP-IDF.md).
+Without the step 7 fix (throwaway build, never pushed), the first draw after `nostr_init` used 2,208 bytes. `nostr_init`'s own stack (measured from `efffe2e` on; firmware `v0.3.0-67-gb6dd0a5`, secp256k1): **2,812 bytes**, with the other figures within about 100 bytes of the table (signing 3,176, verifying 6,056, key generation 2,636), `30 Tests 0 Failures 0 Ignored`, `SMOKE-PASS`. Advice for app developers: [ESP-IDF.md](ESP-IDF.md).
 
 ### Size
 

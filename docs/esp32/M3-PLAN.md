@@ -8,7 +8,7 @@ Started from `esp32-noscrypt-free` at `e4d75ca` (identical to upstream `21d3073`
 
 ## Status (2026-11-30)
 
-Steps 1–11 done locally on `m3-noscrypt-free`, not pushed. Still open: `nostr_init`'s own stack figure (measurement committed in `efffe2e`, needs a board run), the first GitHub CI run of the new `build-esp-idf` matrix, and step 12 (push, in-fork PR, CodeRabbit review). Results: [BASELINE.md](BASELINE.md) ("M3 noscrypt-free ESP32 build"); guide for app developers: [ESP-IDF.md](ESP-IDF.md); upstream findings #11 and #12 and the deliberate differences: [UPSTREAM.md](UPSTREAM.md).
+Steps 1–11 done locally on `m3-noscrypt-free`, not pushed. `nostr_init`'s own stack measured on board A: 2,812 bytes. Still open: the first GitHub CI run of the new `build-esp-idf` matrix, and step 12 (push, in-fork PR, CodeRabbit review). Results: [BASELINE.md](BASELINE.md) ("M3 noscrypt-free ESP32 build"); guide for app developers: [ESP-IDF.md](ESP-IDF.md); upstream findings #11 and #12 and the deliberate differences: [UPSTREAM.md](UPSTREAM.md).
 
 ## Findings in the current code
 

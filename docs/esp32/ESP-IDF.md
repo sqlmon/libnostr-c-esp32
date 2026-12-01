@@ -14,9 +14,9 @@ backend: the most stack each call used, in a task with room to spare.
 
 | Call | Measured | Recommended |
 |---|---|---|
-| `nostr_init()` (seeds the random generator, randomises the secp256k1 context) | measurement pending | 8 KB |
+| `nostr_init()` (seeds the random generator, randomises the secp256k1 context) | 2.8 KB | 8 KB |
 | Key generation (`nostr_keypair_generate`) | 2.6–2.8 KB (varies with the random key) | 8 KB |
-| Signing (`nostr_event_sign`) | 3.1 KB | 8 KB |
+| Signing (`nostr_event_sign`) | 3.1–3.2 KB | 8 KB |
 | Verifying (`nostr_event_verify`) | 6.1 KB | **8 KB** |
 
 Verifying is the most demanding call, which is why the rule is 8 KB: it
