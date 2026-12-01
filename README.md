@@ -38,11 +38,11 @@ The following table lists supported platforms and cryptographic backends:
 | Linux    | noscrypt, secp256k1 | GCC/Clang | ✅ Tested |
 | macOS    | noscrypt, secp256k1 | Clang | ✅ Tested |
 | Windows  | noscrypt, secp256k1 | MSVC | ✅ Tested |
-| ESP-IDF  | noscrypt, mbedtls | ESP32/S2/S3/C3/C6, v5.0+ | ✅ Tested, run under QEMU |
+| ESP-IDF  | secp256k1 (default in this fork), noscrypt (opt-in); mbedtls | ESP32/S2/S3/C3/C6, v5.0+ | ✅ Tested, run under QEMU |
 
 ### ESP-IDF stack requirement
 
-> **This fork:** measured stack needs at `-O2`, the noscrypt-free backend and how to give tasks enough stack (8 KB; verifying needs about 6 KB) are in [docs/esp32/ESP-IDF.md](docs/esp32/ESP-IDF.md).
+> **This fork:** the 4 KB advice below is too small for signing and verifying, which need up to about 6.1 KB at `-O2`. Give any task that uses libnostr-c's crypto **8 KB** of stack. Measured figures, the backend choice and how to give tasks enough stack: [docs/esp32/ESP-IDF.md](docs/esp32/ESP-IDF.md).
 
 On ESP targets the RNG goes through a cached mbedTLS CTR-DRBG rather than
 `esp_fill_random()`, so that a failed draw can be reported instead of silently

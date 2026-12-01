@@ -60,6 +60,11 @@ idf.py -C test/esp-idf -B build/smoke -p <port> flash monitor
 own signature after signing), verifying 6.1 KB and key generation 2.9 KB; the
 8 KB rule covers it too.
 
+## Known limitations
+
+- **NIP-44 is not available in the default build yet.** With the secp256k1 backend, `nostr_nip44_encrypt` and `nostr_nip44_decrypt` return `NOSTR_ERR_NOT_SUPPORTED`: upstream's NIP-44 code needs noscrypt. Milestone M5 rebuilds it on mbedTLS; until then the noscrypt opt-in restores it.
+- **`nostr_key_ecdh` returns a hashed value on the secp256k1 backend.** It returns SHA-256 of the shared point instead of the raw x-coordinate that noscrypt returns and NIP-44 needs ([UPSTREAM.md](UPSTREAM.md) entry 1). Milestone M4 fixes it; do not rely on `nostr_key_ecdh` with the default backend until then.
+
 ## Choosing the crypto backend
 
 In menuconfig: *libnostr-c → Crypto backend*.
