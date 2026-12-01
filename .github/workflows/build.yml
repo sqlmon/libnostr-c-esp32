@@ -167,6 +167,13 @@ jobs:
           # Otherwise the token is written into .git/config, where any later
           # step, including the third-party build below, can read it.
           persist-credentials: false
+          # Full history and tags, so the facts check can find cited commits.
+          fetch-depth: 0
+
+      # docs/esp32/FACTS.md against its sources of truth, and every commit
+      # cited in docs/esp32/ and CLAUDE.md (local-only commits are skipped).
+      - name: Check the facts register and cited commits
+        run: python3 scripts/esp32/check_facts.py --ci
 
       - name: Install dependencies
         run: |
