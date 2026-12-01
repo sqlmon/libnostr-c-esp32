@@ -237,8 +237,12 @@ nostr_error_t nostr_init(void)
 #endif
 
 #ifdef HAVE_SECP256K1
-    secp256k1_ctx = secp256k1_context_create(SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_VERIFY);
-    if (!secp256k1_ctx) {
+    /* Build and randomise the context privately, and publish it only once it
+     * is ready: signing and verifying test secp256k1_ctx without taking
+     * ctx_init_lock, so they must never see a context that is still being
+     * randomised, or one that is about to be destroyed. */
+    secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_VERIFY);
+    if (!ctx) {
 #ifdef HAVE_NOSCRYPT
         NCDestroyContext(nc_ctx);
         nc_ctx = NULL;
@@ -253,11 +257,10 @@ nostr_error_t nostr_init(void)
      * RNG here, in the caller's task, rather than at the first signature. */
     uint8_t seed[32];
     int randomised = nostr_random_bytes(seed, sizeof(seed)) == 1 &&
-                     secp256k1_context_randomize(secp256k1_ctx, seed) == 1;
+                     secp256k1_context_randomize(ctx, seed) == 1;
     secure_wipe(seed, sizeof(seed));
     if (!randomised) {
-        secp256k1_context_destroy(secp256k1_ctx);
-        secp256k1_ctx = NULL;
+        secp256k1_context_destroy(ctx);
 #ifdef HAVE_NOSCRYPT
         NCDestroyContext(nc_ctx);
         nc_ctx = NULL;
@@ -265,6 +268,7 @@ nostr_error_t nostr_init(void)
         unlock_ctx_init();
         return NOSTR_ERR_MEMORY;
     }
+    secp256k1_ctx = ctx;
 #endif
 
 #if !defined(HAVE_NOSCRYPT) && !defined(HAVE_SECP256K1)
