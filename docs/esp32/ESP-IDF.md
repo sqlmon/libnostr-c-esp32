@@ -9,7 +9,7 @@ permissively licensed code. The public functions are the same as upstream's.
 **Rule: give any task that calls libnostr-c's crypto functions at least 8 KB
 of stack**, plus whatever your own code in that task needs.
 
-Measured on an ESP32-S3 (board A), ESP-IDF 5.5.6, `-O2`, default (secp256k1)
+Measured on an ESP32-S3 (board A), ESP-IDF v5.5.6, `-O2`, default (secp256k1)
 backend: the most stack each call used, in a task with room to spare.
 
 | Call | Measured | Recommended |

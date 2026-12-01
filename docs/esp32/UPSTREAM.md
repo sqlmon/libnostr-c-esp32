@@ -183,9 +183,9 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 Made on purpose in this fork (M3); not bugs. Could be offered upstream later through issue [#75](https://github.com/privkeyio/libnostr-c/issues/75).
 
 - **ESP-IDF crypto backend:** a `Kconfig` choice (*libnostr-c → Crypto backend*) with secp256k1 as the default and noscrypt as an opt-in; upstream's ESP-IDF build always uses noscrypt. There is no `AUTO` on ESP-IDF, unlike #79's host switch: `AUTO` would silently add LGPL code whenever noscrypt happens to be in a project. With the opt-in, noscrypt must already be in the project, because ESP-IDF fixes the component list before menuconfig settings are loaded.
-- **`idf_component.yml`:** declares `secp256k1-frost` as a git dependency pinned to `746dbbea`, the commit upstream CI pins.
+- **`idf_component.yml`:** declares `secp256k1-frost` as a git dependency pinned by commit (the commit upstream CI pins; current pin in [FACTS.md](FACTS.md)).
 - **Smoke app:** lists only the library by default (no noscrypt or secp256k1-frost sibling folders); `-DNOSTR_SMOKE_NOSCRYPT=ON` adds the noscrypt folder and `sdkconfig.noscrypt`. It also runs the BIP-340 vector and known-event tests and the stack measurements.
-- **CI:** `build-esp-idf` is a matrix (secp256k1 on ESP-IDF v5.4.1 and v5.5.6, noscrypt opt-in on v5.5.6; v5.4.1 on the QEMU that v5.5.6 ships, pinned by checksum) with licence checks (`scripts/esp32/`); pull requests to `esp32-noscrypt-free` trigger the workflows.
+- **CI:** `build-esp-idf` is a matrix (versions, backends and the pinned QEMU in [FACTS.md](FACTS.md)) with licence checks (`scripts/esp32/`); pull requests to `esp32-noscrypt-free` trigger the workflows.
 - **README:** one line pointing to [ESP-IDF.md](ESP-IDF.md); upstream's text is otherwise unchanged.
 
 ## Later upstream changes that affect this fork
