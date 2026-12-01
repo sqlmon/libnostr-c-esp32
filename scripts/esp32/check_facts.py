@@ -130,9 +130,70 @@ SOURCES = {
     "sbom": src_sbom,
     "smoke-count": src_smoke_count,
 }
-# Measured facts: no script can re-derive them; their values must at least
-# appear in the measurement record they cite.
-MEASURED = {"mac-counts": "docs/esp32/BASELINE.md", "stack": None}
+# Measured facts: no script can re-derive them, so they are compared with the
+# measurement record they cite. mac-counts: each value must appear in the
+# record. stack: see check_stack().
+BASELINE = "docs/esp32/BASELINE.md"
+MEASURED = {"mac-counts": BASELINE, "stack": BASELINE}
+M3_SECTION = "M3 noscrypt-free ESP32 build"
+
+# The stack fact's values, in order: the rule, then one figure per call.
+STACK_CALLS = ["verifying", "signing", "key generation", "nostr_init"]
+STACK_TABLE_ROWS = {"Verifying only": "verifying", "Signing only": "signing",
+                    "Key generation": "key generation"}
+MIN_FREE_BYTES = 1024  # the margin the smoke app's measurement tests require
+
+
+def stack_measurements():
+    """secp256k1 stack measurements (bytes) per call, from BASELINE.md's M3 section."""
+    text = read(BASELINE)
+    m = re.search(r"^## " + re.escape(M3_SECTION) + r"\b[^\n]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not m:
+        raise ValueError(f"{BASELINE} has no '## {M3_SECTION}' section")
+    sec = m.group(1)
+    found = {call: [] for call in STACK_CALLS}
+    for label, call in STACK_TABLE_ROWS.items():
+        row = re.search(r"^\| " + re.escape(label) + r" \| ([^|]+) \|", sec, re.M)
+        if row:  # first value column: secp256k1
+            found[call] += [int(n.replace(",", "")) for n in re.findall(r"\d{1,2},\d{3}", row.group(1))]
+    own = re.search(r"`nostr_init`'s own stack[^*]*\*\*(\d{1,2},\d{3}) bytes\*\*", sec)
+    if own:
+        found["nostr_init"].append(int(own.group(1).replace(",", "")))
+    extra = re.search(r"\(signing (\d{1,2},\d{3}), verifying (\d{1,2},\d{3}), key generation (\d{1,2},\d{3})\)", sec)
+    if extra:
+        for call, n in zip(("signing", "verifying", "key generation"), extra.groups()):
+            found[call].append(int(n.replace(",", "")))
+    return found
+
+
+def kb(n_bytes):
+    """Thousands of bytes to one decimal, as the guide writes them (6,056 -> 6.1)."""
+    return f"{n_bytes / 1000:.1f}"
+
+
+def check_stack(value):
+    """Return a list of problems with the stack fact's values."""
+    if len(value) != 1 + len(STACK_CALLS):
+        return [f"stack: expected {1 + len(STACK_CALLS)} values (rule, {', '.join(STACK_CALLS)}), got {value}"]
+    problems = []
+    measured = stack_measurements()
+    for call, figure in zip(STACK_CALLS, value[1:]):
+        if not measured[call]:
+            problems.append(f"stack: no {call} measurement found in {BASELINE}")
+            continue
+        lo, hi = kb(min(measured[call])), kb(max(measured[call]))
+        expected = f"{lo} KB" if lo == hi else f"{lo}\u2013{hi} KB"
+        if figure != expected:
+            problems.append(f"stack: {call} is '{figure}' in FACTS.md, but {BASELINE} measured "
+                            f"{', '.join(f'{n:,}' for n in measured[call])} bytes, i.e. '{expected}'")
+    rule = re.fullmatch(r"(\d+) KB", value[0])
+    largest = max(n for ns in measured.values() for n in ns) if any(measured.values()) else 0
+    if not rule:
+        problems.append(f"stack: rule '{value[0]}' is not of the form 'N KB'")
+    elif int(rule.group(1)) * 1024 - largest < MIN_FREE_BYTES:
+        problems.append(f"stack: rule {value[0]} leaves less than {MIN_FREE_BYTES} bytes free above the "
+                        f"largest measurement ({largest:,} bytes)")
+    return problems
 
 
 def main(argv):
@@ -155,13 +216,22 @@ def main(argv):
                 problems.append(f"{fact_id}: FACTS.md says {value}, the source of truth says {source}")
             else:
                 oks.append(f"{fact_id}: {', '.join(value)}")
+        elif fact_id == "stack":
+            try:
+                stack_problems = check_stack(value)
+            except (ValueError, OSError) as exc:
+                stack_problems = [f"stack: cannot read the measurements ({exc})"]
+            problems += stack_problems
+            if not stack_problems:
+                oks.append(f"stack: {', '.join(value)} (measured; matches {BASELINE}; rule leaves at least "
+                           f"{MIN_FREE_BYTES} bytes free)")
         elif fact_id in MEASURED:
             record = MEASURED[fact_id]
-            missing = [v for v in value if record and v not in read(record)]
+            missing = [v for v in value if v not in read(record)]
             if missing:
                 problems.append(f"{fact_id}: {missing} not found in {record}")
             else:
-                oks.append(f"{fact_id}: {', '.join(value)} (measured)")
+                oks.append(f"{fact_id}: {', '.join(value)} (measured; found in {record})")
         else:
             problems.append(f"{fact_id}: unknown fact ID (add a source reader or mark it measured)")
     for fact_id in list(SOURCES) + list(MEASURED):

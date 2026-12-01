@@ -27,7 +27,7 @@ Values are the backticked items.
 | mac-counts | Mac test programs and Unity checks (OpenSSL; mbedTLS crypto paths) | `18/18`, `386`, `17/17`, `381` | measured: [BASELINE.md](BASELINE.md), "M3 noscrypt-free ESP32 build" |
 | stack | Stack rule and measured needs on ESP32-S3 at `-O2`, secp256k1 backend: rule; verifying; signing; key generation; `nostr_init` | `8 KB`, `6.1 KB`, `3.1–3.2 KB`, `2.6–2.8 KB`, `2.8 KB` | measured: [BASELINE.md](BASELINE.md), "M3 noscrypt-free ESP32 build" |
 
-Measured facts cannot be re-derived by a script: when they are measured again, record the new figures in BASELINE.md and update them here.
+Measured facts cannot be re-derived by a script, so they are compared with their record: each `mac-counts` value must appear in BASELINE.md, and each `stack` figure must equal the range of the secp256k1 measurements for that call in BASELINE.md's M3 section, in thousands of bytes rounded to one decimal (6,056 bytes is `6.1 KB`, as the guide writes it). The rule is a task size (`8 KB` = 8,192 bytes) and is checked separately: it must leave at least 1,024 bytes free above the largest measurement. When figures are measured again, record them in BASELINE.md and update them here.
 
 ## Inline repeats
 
