@@ -9,6 +9,9 @@ import importlib.util
 import pathlib
 import sys
 
+# Loading the two scripts must not leave a __pycache__ folder in the repository.
+sys.dont_write_bytecode = True
+
 HERE = pathlib.Path(__file__).resolve().parent
 
 # A cut-down GNU ld map: two members pulled in; only one keeps a section.
