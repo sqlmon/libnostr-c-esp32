@@ -133,17 +133,20 @@ static int sign_and_verify(void) {
         "b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef"; /* BIP-340 row 1 */
     nostr_keypair kp;
     nostr_event *ev = NULL;
+    int created = 0;
     int ok = 0;
     nostr_keypair_init(&kp);
+    /* nostr_event_create can leave ev pointing at freed memory when it fails
+     * (UPSTREAM.md #13), so destroy only an event that was created. */
     if (nostr_keypair_from_private_hex(&kp, privkey_hex) == NOSTR_OK &&
-        nostr_event_create(&ev) == NOSTR_OK &&
+        (created = (nostr_event_create(&ev) == NOSTR_OK)) &&
         nostr_event_set_content(ev, "measured") == NOSTR_OK) {
         ev->kind = 1;
         ev->created_at = 1700000000;
         ok = nostr_event_sign(ev, &kp.privkey) == NOSTR_OK &&
              nostr_event_verify(ev) == NOSTR_OK;
     }
-    if (ev) nostr_event_destroy(ev);
+    if (created) nostr_event_destroy(ev);
     nostr_keypair_destroy(&kp);
     return ok;
 }
@@ -182,7 +185,10 @@ static void test_stack_of_key_generation(void) {
 static void test_stack_of_signing(void) {
     nostr_keypair_init(&g_fixed_kp);
     TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_keypair_from_private_hex(&g_fixed_kp, g_fixed_privkey_hex));
-    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_event_create(&g_fixed_ev));
+    /* Set g_fixed_ev only after a successful create (UPSTREAM.md #13). */
+    nostr_event *ev = NULL;
+    TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_event_create(&ev));
+    g_fixed_ev = ev;
     g_fixed_ev->kind = 1;
     g_fixed_ev->created_at = 1700000000;
     TEST_ASSERT_EQUAL_INT(NOSTR_OK, nostr_event_set_content(g_fixed_ev, "measured"));
