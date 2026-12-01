@@ -20,6 +20,7 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 | 10 | [Tag arena growth uses the old pointer after realloc](#10-tag-arena-growth-uses-the-old-pointer-after-realloc) | found (not reported upstream yet) |
 | 11 | [secp256k1 context is never randomised](#11-secp256k1-context-is-never-randomised) | fix ready (not reported upstream yet) |
 | 12 | [README's 4 KB stack advice is too small for signing and verifying](#12-readmes-4-kb-stack-advice-is-too-small-for-signing-and-verifying) | found (not reported upstream yet) |
+| 13 | [Event create and parse leave a dangling pointer on failure](#13-event-create-and-parse-leave-a-dangling-pointer-on-failure) | found (not reported upstream yet) |
 
 ---
 
@@ -150,7 +151,8 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 - **Fix:** `nostr_init` draws 32 random bytes, calls `secp256k1_context_randomize`, and wipes the bytes with `secure_wipe`. If the draw or the randomisation fails, it destroys the context (and the noscrypt context, if any), releases its lock and returns `NOSTR_ERR_MEMORY`, as for a failed noscrypt draw. About 20 lines in `src/key.c`; the RNG keeps its own lock, so no deadlock (see the comment above `ctx_init_lock`).
 - **Proof (2026-11-30):** on the fix branch, `test_init_entropy` `3 Tests 0 Failures`; OpenSSL 16/16 programs, 371 checks; mbedTLS 15/15, 368 checks. On `m3-noscrypt-free` (cherry-picked): OpenSSL 18/18, 384 checks; mbedTLS 17/17, 381 checks; board A 26 tests, `SMOKE-PASS`, with the stack numbers above (the without-fix number came from a throwaway local build with the fix reverted, never pushed).
 - **Platform:** every build with the secp256k1 backend and no noscrypt (macOS, Linux, and this fork's ESP32 build).
-- **Status:** fix ready. Commit `9e0c284` on local branch `fix-secp256k1-context-randomize` (from `upstream/main` `21d3073`, not pushed, no PR); cherry-picked onto `m3-noscrypt-free` as `2e46475`. Not reported upstream yet.
+- **Publication order (2026-12-01):** CodeRabbit noted on this fork's PR #1 that the first version set `secp256k1_ctx` before randomising it and destroyed it on failure while it was already visible; signing and verifying read `secp256k1_ctx` without the init lock, so another task could use a half-ready or soon-destroyed context. The context is now built and randomised in a local variable and published only on success; on failure only the local one is destroyed. Two new checks watch `secp256k1_ctx` during the seed draw inside `nostr_init`: before `5 Tests 2 Failures`, after `5 Tests 0 Failures`; OpenSSL 16/16, 373 checks; mbedTLS 15/15, 368 checks.
+- **Status:** fix ready. Commits `9e0c284` and `2ef4387` on local branch `fix-secp256k1-context-randomize` (from `upstream/main` `21d3073`, not pushed, no PR); cherry-picked onto `m3-noscrypt-free` as `2e46475` and `74b7eeb`. Not reported upstream yet.
 
 ## 12. README's 4 KB stack advice is too small for signing and verifying
 
@@ -160,6 +162,18 @@ Status values: **found** / **fix ready** (committed on a local branch from `upst
 - **Also:** ESP-IDF's default main task stack (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`) is 3584 bytes, so verifying from `app_main` with default settings overflows.
 - **Proposed fix:** advise at least 8 KB for any task that signs or verifies, give the measured figures, and mention `CONFIG_ESP_MAIN_TASK_STACK_SIZE` and the misleading crash symptom. This fork's wording is in [ESP-IDF.md](ESP-IDF.md).
 - **Platform:** ESP-IDF (measured on ESP32-S3); the figures may differ on other chips and optimisation levels.
+- **Status:** found, not reported upstream yet.
+
+## 13. Event create and parse leave a dangling pointer on failure
+
+- **What is wrong:** `nostr_event_create` and `nostr_event_from_json` store the new event in `*event` first, and on a later failure free it but leave `*event` pointing at the freed memory. A caller that cleans up with `if (ev) nostr_event_destroy(ev)` after a failed call frees the event a second time.
+  - `nostr_event_create`: when `tag_arena_create` fails (out of memory), it calls `free(*event)` and returns `NOSTR_ERR_MEMORY`.
+  - `nostr_event_from_json`: the same after `tag_arena_create`, and on all nine later failure paths, which call `nostr_event_destroy(*event)` and return an error without clearing `*event`. These are reached by malformed input (for example an `id` that is not 64 hex characters), so a relay can trigger them.
+- **File and line** (upstream `21d3073`): `src/event.c:98–100` (`nostr_event_create`, from `:87`); `src/event.c:491–495` and the nine `nostr_event_destroy(*event)` calls up to `:596` (`nostr_event_from_json`, from `:473`). Present since the first commit (`71265bf`).
+- **How to reproduce:** call `nostr_event_from_json` with an event whose `"id"` is not valid hex (for example `"zz"`), then check `ev`. Checked on macOS (2026-12-01, throwaway program linked against the library): `rc=2 (NOSTR_OK=0) ev=non-NULL (dangling)`, i.e. the call returned `NOSTR_ERR_INVALID_EVENT` and left `ev` pointing at freed memory; destroying it again would be a double free.
+- **Proposed fix:** build the event in a local variable and assign `*event` only on success (or set `*event = NULL` on every failure path), and document that `*event` is untouched or NULL on failure.
+- **In this fork:** found by CodeRabbit on this fork's PR #1 for the smoke app; the smoke app now destroys only events whose creation succeeded and sets its shared event only after a successful create. The library itself is unchanged in M3.
+- **Platform:** all.
 - **Status:** found, not reported upstream yet.
 
 ---

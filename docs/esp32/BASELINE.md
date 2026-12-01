@@ -280,10 +280,10 @@ Branch `m3-noscrypt-free` from `esp32-noscrypt-free` `e4d75ca`; plan and step-by
 
 | Build | Programs | Unity checks | Failures |
 |---|---|---|---|
-| secp256k1 + OpenSSL | 18/18 | 384 | 0 |
+| secp256k1 + OpenSSL | 18/18 | 386 | 0 |
 | secp256k1 + mbedTLS crypto paths | 17/17 | 381 | 0 |
 
-New since the sync (368 checks): `test_bip340` (5 checks: all 19 official BIP-340 vectors, pinned by commit), `test_known_event` (8 checks, including an event made and signed by nostr-tools 2.26.1) and `test_init_entropy` (3 checks, OpenSSL only; UPSTREAM.md #11). Without cJSON the three nostr-tools event checks are ignored.
+New since the sync (368 checks): `test_bip340` (5 checks: all 19 official BIP-340 vectors, pinned by commit), `test_known_event` (8 checks, including an event made and signed by nostr-tools 2.26.1) and `test_init_entropy` (5 checks, OpenSSL only; UPSTREAM.md #11; 3 before the publication-order fix from PR #1's review). Without cJSON the three nostr-tools event checks are ignored.
 
 ### Board A
 
@@ -319,6 +319,6 @@ The smoke app grew from 0x3b330 to 0x4d4c0 bytes when the M3 tests were added (s
 
 ### Licences (app image, map file as the authority)
 
-`scripts/esp32/linked_licenses.py` on the default smoke app: 42 archives contributed objects; 253 Apache-2.0, 104 newlib (BSD-style collection), 42 mbedTLS "Apache-2.0 OR GPL-2.0-or-later" (used under Apache-2.0), 33 `libgcc`/`libstdc++` (GPL-3.0 with the GCC Runtime Library Exception), 29 MIT, 2 BSD. Result: meets the rule (no LGPL, no GPL without an exception). `check_no_noscrypt.py`: map members 0, noscrypt functions 0. The noscrypt opt-in fails both checks (`noscrypt.c`, `nc-crypto.c`: LGPL). A project with only libnostr-c: 40 archives, passes. The bootloader image is ESP-IDF code (Apache-2.0) and is not traced.
+`scripts/esp32/linked_licenses.py` on the default smoke app (after the fix from PR #1's review that judges only objects kept in the image): 39 archives, 290 objects kept, 169 more pulled in but fully discarded by `--gc-sections` and not judged. Kept: 195 Apache-2.0, 59 newlib (BSD-style collection), 27 MIT, 9 mbedTLS "Apache-2.0 OR GPL-2.0-or-later" (used under Apache-2.0), 1 `libgcc`/`libstdc++` object (GPL-3.0 with the GCC Runtime Library Exception), 2 BSD. Result: meets the rule (no LGPL, no GPL without an exception). (Before that fix it counted every pulled-in object: 42 archives.) `check_no_noscrypt.py`: map members 0, noscrypt functions 0. The noscrypt opt-in fails both checks (`noscrypt.c`, `nc-crypto.c`: LGPL). A project with only libnostr-c: 37 archives, 258 objects kept, passes. The bootloader image is ESP-IDF code (Apache-2.0) and is not traced.
 
 `esp-idf-sbom` 1.5.0 and its dependencies are pinned in `scripts/esp32/esp-idf-sbom-requirements.txt`; its `--rem-unused` list still includes components that are not linked (for example Bluetooth), so the map file decides.
